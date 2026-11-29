@@ -53,26 +53,6 @@ internal sealed class CanonicalSegments(IReadOnlyList<ReadOnlyMemory<byte>> part
 
         return true;
     }
-
-    public bool ContentEquals(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.Length != Length)
-        {
-            return false;
-        }
-
-        foreach (var part in Parts)
-        {
-            if (!part.Span.SequenceEqual(bytes[..part.Length]))
-            {
-                return false;
-            }
-
-            bytes = bytes[part.Length..];
-        }
-
-        return true;
-    }
 }
 
 // Resolve structural ranges only after the byte buffer stops growing.

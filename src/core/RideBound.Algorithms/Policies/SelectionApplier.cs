@@ -36,14 +36,9 @@ internal static class SelectionApplier
             || request.Lifecycle != RequestLifecycle.WaitingPickup
             || request.AssignedVehicleId != donor.VehicleId)
         {
-            var first = moves[0];
             return (null, null, new RollingCostWitness(
                 RollingCostFailureCodes.SelectedCandidateInvalid,
-                "Select exactly one donor and one receiver of the same waiting rider.",
-                first.VehicleId,
-                first.Candidate.RelocatedRequestId,
-                first.Candidate.CandidateId,
-                "relocation"));
+                "Select exactly one donor and one receiver of the same waiting rider."));
         }
 
         return (donor.Candidate, receiver.Candidate, null);
@@ -90,11 +85,7 @@ internal static class SelectionApplier
             {
                 return new RollingCostWitness(
                     RollingCostFailureCodes.SelectedCandidateInvalid,
-                    validation.Witness!.Message,
-                    plan.VehicleId,
-                    validation.Witness.RequestId,
-                    plan.Candidate.CandidateId,
-                    validation.Witness.Dimension);
+                    validation.Witness!.Message);
             }
         }
 
@@ -119,8 +110,7 @@ internal static class SelectionApplier
             var paired = CandidateStateApplicator.ApplyRelocationPair(run, donor, receiver!);
             if (!paired.IsSuccess)
             {
-                return ApplyFailure(
-                    paired.Failure!, donor.VehicleId, donor.CandidateId, donor.RelocatedRequestId);
+                return ApplyFailure(paired.Failure!);
             }
 
             run = paired.Value!;
@@ -154,10 +144,7 @@ internal static class SelectionApplier
 
                 if (!route.IsSuccess)
                 {
-                    return ApplyFailure(
-                        route.Failure!,
-                        plan.VehicleId,
-                        plan.Candidate.CandidateId);
+                    return ApplyFailure(route.Failure!);
                 }
 
                 run = route.Value!;
@@ -171,11 +158,7 @@ internal static class SelectionApplier
 
                 if (!accepted.IsSuccess)
                 {
-                    return ApplyFailure(
-                        accepted.Failure!,
-                        plan.VehicleId,
-                        plan.Candidate.CandidateId,
-                        requestId);
+                    return ApplyFailure(accepted.Failure!);
                 }
 
                 run = accepted.Value!;
@@ -232,7 +215,7 @@ internal static class SelectionApplier
 
             if (!rejected.IsSuccess)
             {
-                return ApplyFailure(rejected.Failure!, requestId: request.Id);
+                return ApplyFailure(rejected.Failure!);
             }
 
             run = rejected.Value!;
@@ -267,17 +250,7 @@ internal static class SelectionApplier
         return witness?.Code ?? RollingCostReasonCodes.NoFeasibleInsertion;
     }
 
-    private static RollingCostDecisionResult ApplyFailure(
-        DomainFailure failure,
-        VehicleId? vehicleId = null,
-        string? candidateId = null,
-        RequestId? requestId = null) =>
+    private static RollingCostDecisionResult ApplyFailure(DomainFailure failure) =>
         RollingCostDecisionResult.Failure(
-            new RollingCostWitness(
-                RollingCostFailureCodes.DecisionApplyFailed,
-                failure.Message,
-                vehicleId,
-                requestId,
-                candidateId,
-                failure.Dimension));
+            new RollingCostWitness(RollingCostFailureCodes.DecisionApplyFailed, failure.Message));
 }

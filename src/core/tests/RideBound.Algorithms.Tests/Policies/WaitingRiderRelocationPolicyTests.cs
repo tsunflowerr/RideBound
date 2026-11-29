@@ -91,7 +91,9 @@ public sealed class WaitingRiderRelocationPolicyTests
             .Single(set => set.VehicleId == AlgorithmTestData.VehicleOne)
             .Candidates
             .Single(value => value.RelocationRole == RelocationRole.Donor && value.NewRequestIds.Count == 0);
-        Assert.Equal(both.Batch.Assessments[donorOnly.CandidateId], onlyThird.Batch!.Assessments[donorOnly.CandidateId]);
+        Assert.Contains(onlyThird.Batch!.FeasibleCandidateSets
+            .Single(set => set.VehicleId == AlgorithmTestData.VehicleOne).Candidates,
+            alternative => alternative.CandidateId == donorOnly.CandidateId);
         Assert.Equal(
             2,
             both.Batch.FeasibleCandidateSets
@@ -108,7 +110,7 @@ public sealed class WaitingRiderRelocationPolicyTests
                 ? set with { Candidates = set.Candidates.Where(value => value.RelocationRole is null).ToArray() }
                 : set)
             .ToArray();
-        var result = new HardVectorCandidateAssessor().AssessAndFilter(context, sets, requireSafetyNoOp: true);
+        var result = new HardVectorCandidateAssessor().AssessAndFilter(context, sets);
         Assert.True(result.IsSuccess, result.Witness?.Message);
         return result;
     }
@@ -222,7 +224,6 @@ public sealed class WaitingRiderRelocationPolicyTests
 
     private static SolverBackedRidePoolingPolicyOptions CostFirst(long generationBudget = 100_000) =>
         new(
-            RidePoolingPolicyKind.RideBoundHardVector,
             DeterministicCandidateSelectionExecutionBudget.Create(
                 generationBudget,
                 100_000,

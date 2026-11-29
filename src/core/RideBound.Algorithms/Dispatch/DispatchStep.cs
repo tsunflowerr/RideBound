@@ -52,7 +52,7 @@ public sealed class DispatchStep
                 context.ReducedState,
                 state,
                 diagnostics,
-                selected.EffectivePolicies,
+                context.Policies,
                 context.StopDistances,
                 context.SourceEventSequence);
             if (!bridged.IsSuccess)

@@ -26,8 +26,6 @@ public static class OnlineStateCanonicalizer
 
     public static byte[] Canonicalize(OnlineState state) => CanonicalizeSegments(state).ToArray();
 
-    public static Sha256Hex CalculateHash(OnlineState state) => HashV1(CanonicalizeSegments(state));
-
     internal static CanonicalSegments CanonicalizeSegments(
         OnlineState state, OnlineStateCanonicalCache? cache = null)
     {

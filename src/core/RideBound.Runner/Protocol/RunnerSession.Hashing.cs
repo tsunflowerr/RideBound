@@ -16,8 +16,6 @@ public sealed partial class RunnerSession
 
     private readonly OnlineStateCanonicalCache _canonicalCache = new();
 
-    private bool UsesLightAuditHash => _c1Configuration?.UsesLightAuditHash == true;
-
     // The member names, including those in stateIdentityBefore, are in canonical ordinal order.
     private IReadOnlyList<ReadOnlyMemory<byte>> CreateCanonicalInputParts(byte[] canonicalBatch)
     {
@@ -32,7 +30,7 @@ public sealed partial class RunnerSession
             writer.WriteEndObject();
         }
 
-        return _onlineCoordinator is { } coordinator && !UsesLightAuditHash
+        return _c1Configuration is null && _onlineCoordinator is { } coordinator
             ?
             [
                 EventBatchMember, canonicalBatch,
@@ -42,7 +40,7 @@ public sealed partial class RunnerSession
             : [EventBatchMember, canonicalBatch, StateIdentityMember, identity.WrittenMemory, InputEnd];
     }
 
-    private static Sha256Hex CalculateLightStateIdentityHash(OnlineState state)
+    private static Sha256Hex CalculateOnlineStateIdentityHash(OnlineState state)
     {
         if (!EpochId.TryCreate(state.Run.AppliedEpoch, out var epoch)
             || !EventSequence.TryCreate(state.NextEventSequence, out var sequence)

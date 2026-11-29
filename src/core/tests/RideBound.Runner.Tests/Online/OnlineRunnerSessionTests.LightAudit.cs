@@ -8,13 +8,11 @@ namespace RideBound.Runner.Tests.Online;
 public sealed partial class OnlineRunnerSessionTests
 {
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("full-v1", false)]
-    [InlineData("light-v1", true)]
-    public void C1_audit_mode_selects_the_decision_input_and_hash_domain(string? auditHash, bool light)
+    [InlineData(null)]
+    [InlineData("light-v1")]
+    public void C1_uses_light_audit_with_or_without_the_explicit_setting(string? auditHash)
     {
         var configuration = ReadAuditConfiguration(auditHash);
-        Assert.Equal(light, configuration.UsesLightAuditHash);
         if (auditHash is not null)
         {
             Assert.NotEqual(ReadAuditConfiguration(null).ContentHash, configuration.ContentHash);
@@ -36,31 +34,15 @@ public sealed partial class OnlineRunnerSessionTests
                 ["stateHash"] = before.StateHash.Value,
             },
         };
-        if (!light)
-        {
-            input["onlineStateBefore"] = JsonNode.Parse(before.OnlineState.GetRawText());
-        }
-
         var canonicalInput = CanonicalJson.Canonicalize(Bytes(input));
         var canonicalDecision = CanonicalJson.Canonicalize(DecisionPayloadCodec.Encode(decision, hashProjection: true));
-        var expected = light
-            ? ProtocolHash.CalculateDecisionHashLight(
-                before.PreviousDecisionHash, before.ManifestHash, configuration.PolicyVersion, [canonicalInput], canonicalDecision)
-            : ProtocolHash.CalculateDecisionHash(
-                before.PreviousDecisionHash, before.ManifestHash, configuration.PolicyVersion, canonicalInput, canonicalDecision);
+        var expected = ProtocolHash.CalculateDecisionHashLight(
+            before.PreviousDecisionHash, before.ManifestHash, configuration.PolicyVersion, [canonicalInput], canonicalDecision);
 
         Assert.Equal(expected, decision.DecisionHash);
         Assert.Equal(before.StateHash, decision.StateBeforeHash);
         Assert.Equal(decision.StateAfterHash, decision.Certificate.Body!.ProposedStateHash);
-        var identity = AuditStateIdentity(1, 4, 1_000);
-        if (light)
-        {
-            Assert.Equal(identity, decision.StateAfterHash);
-        }
-        else
-        {
-            Assert.NotEqual(identity, decision.StateAfterHash);
-        }
+        Assert.Equal(AuditStateIdentity(1, 4, 1_000), decision.StateAfterHash);
     }
 
     [Fact]
@@ -83,9 +65,14 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.Equal(decision.Decision.DecisionHash, ReadCheckpoint(live).Content.PreviousDecisionHash);
     }
 
-    [Fact]
-    public void C1_rejects_an_unknown_audit_hash_mode() =>
-        Assert.Throws<InvalidDataException>(() => ReadAuditConfiguration("light-v2"));
+    [Theory]
+    [InlineData("full-v1")]
+    [InlineData("light-v2")]
+    public void C1_rejects_unsupported_audit_hash_modes(string mode)
+    {
+        var error = Assert.Throws<InvalidDataException>(() => ReadAuditConfiguration(mode));
+        Assert.Equal("auditHash must be light-v1.", error.Message);
+    }
 
     private static C1RunnerConfiguration ReadAuditConfiguration(string? auditHash)
     {

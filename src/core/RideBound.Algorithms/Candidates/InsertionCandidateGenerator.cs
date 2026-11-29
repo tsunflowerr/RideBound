@@ -31,8 +31,7 @@ public sealed partial class InsertionCandidateGenerator
             return CandidateGenerationResult.Failure(
                 new CandidateGenerationWitness(
                     CandidateGenerationFailureCodes.TravelSnapshotRequired,
-                    "Candidate generation requires a travel snapshot.",
-                    Dimension: "travelTimes"));
+                    "Candidate generation requires a travel snapshot."));
         }
 
         var pendingRequests = state.Run.Requests.Values
@@ -116,10 +115,7 @@ public sealed partial class InsertionCandidateGenerator
                     CandidateGenerationFailureCodes.ActiveRouteInfeasible,
                     "The active route violates a structural physical constraint: " +
                     $"{probe.Witness!.Code}: {probe.Witness.Message}" +
-                    FormatPhysicalDetails(probe.Witness),
-                    vehicle.Id,
-                    probe.Witness.RequestId,
-                    probe.Witness.Dimension ?? probe.Witness.Code));
+                    FormatPhysicalDetails(probe.Witness)));
         }
 
         var serviceQuality = probe.Allowance;
@@ -209,10 +205,7 @@ public sealed partial class InsertionCandidateGenerator
                       "no-op candidate."
                     : "The active route could not be retained as the safety " +
                       $"no-op candidate: {prune.Code}: {prune.Message}" +
-                      FormatPhysicalDetails(prune.PhysicalWitness),
-                vehicle.Id,
-                prune?.PhysicalWitness?.RequestId,
-                prune?.PhysicalWitness?.Dimension ?? prune?.Code);
+                      FormatPhysicalDetails(prune.PhysicalWitness));
         }
 
         return null;

@@ -17,7 +17,7 @@ namespace RideBound.Runner.Configuration;
 
 public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDistanceLookup
 {
-    public const string PolicyId = RidePoolingPolicyRegistry.RideBoundHardVector;
+    public const string PolicyId = "ridebound-hard-vector";
 
     private static readonly string[] DispatchFields =
         ["configurationVersion", "policyId", "policyVersion", "candidateGeneration", "solverExecution"];
@@ -36,8 +36,7 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         Dictionary<(NodeId From, NodeId To), long> distances,
         bool recordLatePickups,
         ShadowAllocationInputs? shadowAllocation,
-        TravelTimeForecast? planningForecast,
-        bool usesLightAuditHash)
+        TravelTimeForecast? planningForecast)
     {
         ContentHash = contentHash;
         PolicyVersion = policyVersion;
@@ -46,7 +45,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         RecordLatePickups = recordLatePickups;
         ShadowAllocation = shadowAllocation;
         PlanningForecast = planningForecast;
-        UsesLightAuditHash = usesLightAuditHash;
         _policies = new CommitmentPolicyCatalog(policies);
         _distances = distances;
     }
@@ -58,7 +56,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
     public bool RecordLatePickups { get; }
     public ShadowAllocationInputs? ShadowAllocation { get; }
     public TravelTimeForecast? PlanningForecast { get; }
-    public bool UsesLightAuditHash { get; }
 
     public bool Matches(RunManifestIdentity manifest) =>
         manifest.PolicyId == PolicyId
@@ -159,20 +156,16 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         var forecast = root.TryGetProperty("planningForecast", out var forecastElement)
             ? ReadPlanningForecast(forecastElement)
             : null;
-        var usesLightAuditHash = root.TryGetProperty("auditHash", out _)
-            ? Text(root, "auditHash") switch
-            {
-                "full-v1" => false,
-                "light-v1" => true,
-                _ => throw new InvalidDataException("auditHash must be full-v1 or light-v1."),
-            }
-            : false;
+        if (root.TryGetProperty("auditHash", out _) && Text(root, "auditHash") != "light-v1")
+        {
+            throw new InvalidDataException("auditHash must be light-v1.");
+        }
+
         var solver = new SolverBackedRidePoolingPolicyOptions(
-            RidePoolingPolicyKind.RideBoundHardVector,
             ReadExecutionBudget(root.GetProperty("solverExecution")));
         return new C1RunnerConfiguration(
             contentHash, policyVersion, generation, solver, policies, distances,
-            recordLatePickups, shadow, forecast, usesLightAuditHash);
+            recordLatePickups, shadow, forecast);
     }
 
     public bool TryGetPolicy(string policyId, out CommitmentPolicy policy) =>

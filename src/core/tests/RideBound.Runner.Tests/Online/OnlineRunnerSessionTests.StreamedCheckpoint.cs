@@ -11,9 +11,9 @@ namespace RideBound.Runner.Tests.Online;
 public sealed partial class OnlineRunnerSessionTests
 {
     [Theory]
-    [InlineData("full-v1")]
+    [InlineData(null)]
     [InlineData("light-v1")]
-    public async Task Streamed_checkpoint_matches_the_canonical_envelope_over_ndjson(string auditMode)
+    public async Task Streamed_checkpoint_matches_the_canonical_envelope_over_ndjson(string? auditMode)
     {
         var configuration = ReadAuditConfiguration(auditMode);
         var session = OpenC1(configuration);

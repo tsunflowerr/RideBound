@@ -22,8 +22,5 @@ internal static class CommitmentMechanismPolicies
     public static RollingCostWitness GenerationFailure(CandidateGenerationWitness witness) =>
         new(
             RollingCostFailureCodes.CandidateGenerationFailed,
-            witness.Message,
-            witness.VehicleId,
-            witness.RequestId,
-            Dimension: witness.Dimension);
+            witness.Message);
 }

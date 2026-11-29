@@ -89,13 +89,7 @@ public sealed record RollingCostDecisionResult
         new(null, witness);
 }
 
-public sealed record RollingCostWitness(
-    string Code,
-    string Message,
-    VehicleId? VehicleId = null,
-    RequestId? RequestId = null,
-    string? CandidateId = null,
-    string? Dimension = null)
+public sealed record RollingCostWitness(string Code, string Message)
 {
     internal static RollingCostWitness UncoupledRelocation() => new(
         RollingCostFailureCodes.RelocationRequiresCoupledSelection,

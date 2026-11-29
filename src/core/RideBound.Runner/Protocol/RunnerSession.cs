@@ -47,8 +47,6 @@ public sealed record RunnerSessionResult(
 
 public sealed partial class RunnerSession
 {
-    public const int RetainedBatchResponseCount = 1;
-
     private readonly CapabilityRequirementProfile _requirements;
     private readonly RunnerExecutionMode _executionMode;
     private readonly OnlineEventMapper _onlineEventMapper;
@@ -477,7 +475,7 @@ public sealed partial class RunnerSession
         var canonicalInput = CreateCanonicalInputParts(canonicalBatch);
         var canonicalDecision = CanonicalJson.Canonicalize(
             DecisionPayloadCodec.Encode(shell, hashProjection: true));
-        var decisionHash = UsesLightAuditHash
+        var decisionHash = _c1Configuration is not null
             ? ProtocolHash.CalculateDecisionHashLight(
                 _previousDecisionHash, _manifestHash, _identity!.Manifest.PolicyVersion, canonicalInput, canonicalDecision)
             : ProtocolHash.CalculateDecisionHash(
@@ -656,8 +654,8 @@ public sealed partial class RunnerSession
                 SolverStatus.Completed,
             _ => SolverStatus.NotRun,
         };
-        var stateAfterHash = UsesLightAuditHash
-            ? CalculateLightStateIdentityHash(proposedState!)
+        var stateAfterHash = _c1Configuration is not null
+            ? CalculateOnlineStateIdentityHash(proposedState!)
             : OnlineStateCanonicalizer.HashV1(_canonicalCache.State(proposedState!));
         var certificate = _c1Configuration is null
             ? null

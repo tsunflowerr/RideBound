@@ -29,7 +29,6 @@ public sealed partial class OnlineRunnerSessionTests
         dispatch["auditHash"] = "light-v1";
         var changedDispatch = C1RunnerConfiguration.DecodeSeparated(commitmentBytes, Bytes(dispatch));
         Assert.NotEqual(expected, changedDispatch.ContentHash);
-        Assert.True(changedDispatch.UsesLightAuditHash);
 
         var wrongManifest = CreateC1Session(changedDispatch).Process(Bytes(CreateC1Initialize(configured))).Response;
         Assert.Equal("error", wrongManifest?.MessageType.Value);

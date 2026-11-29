@@ -118,12 +118,7 @@ public sealed record CandidateGenerationResult
         new(null, null, witness);
 }
 
-public sealed record CandidateGenerationWitness(
-    string Code,
-    string Message,
-    VehicleId? VehicleId = null,
-    RequestId? RequestId = null,
-    string? Dimension = null);
+public sealed record CandidateGenerationWitness(string Code, string Message);
 
 public sealed record CandidateGenerationOptions
 {

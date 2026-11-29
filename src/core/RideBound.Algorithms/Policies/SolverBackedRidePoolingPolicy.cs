@@ -7,53 +7,13 @@ using RideBound.Domain.Validation;
 
 namespace RideBound.Algorithms.Policies;
 
-public enum RidePoolingPolicyKind
-{
-    RideBoundHardVector,
-}
-
-public static class RidePoolingPolicyRegistry
-{
-    public const string RideBoundHardVector = "ridebound-hard-vector";
-
-    public static bool TryParse(
-        string? policyId,
-        out RidePoolingPolicyKind policyKind)
-    {
-        policyKind = policyId switch
-        {
-            RideBoundHardVector => RidePoolingPolicyKind.RideBoundHardVector,
-            _ => default,
-        };
-        return policyId is RideBoundHardVector;
-    }
-
-    public static string ToPolicyId(RidePoolingPolicyKind policyKind) =>
-        policyKind switch
-        {
-            RidePoolingPolicyKind.RideBoundHardVector => RideBoundHardVector,
-            _ => throw new ArgumentOutOfRangeException(nameof(policyKind)),
-        };
-}
-
 public sealed record SolverBackedRidePoolingPolicyOptions
 {
-    public SolverBackedRidePoolingPolicyOptions(
-        RidePoolingPolicyKind policyKind,
-        DeterministicCandidateSelectionExecutionBudget executionBudget)
+    public SolverBackedRidePoolingPolicyOptions(DeterministicCandidateSelectionExecutionBudget executionBudget)
     {
         ArgumentNullException.ThrowIfNull(executionBudget);
-
-        if (!Enum.IsDefined(policyKind))
-        {
-            throw new ArgumentOutOfRangeException(nameof(policyKind));
-        }
-
-        PolicyKind = policyKind;
         ExecutionBudget = executionBudget;
     }
-
-    public RidePoolingPolicyKind PolicyKind { get; }
 
     public DeterministicCandidateSelectionExecutionBudget ExecutionBudget { get; }
 }
@@ -64,7 +24,6 @@ public sealed record SolverBackedRidePoolingPolicyOptions
 /// </summary>
 public sealed record SolverBackedPolicyDecision(
     RollingCostDecision Decision,
-    ICommitmentPolicyProvider EffectivePolicies,
     CommitmentDecisionValidationResult CommitmentValidation);
 
 public sealed record SolverBackedPolicyDecisionResult
@@ -90,12 +49,7 @@ public sealed record SolverBackedPolicyDecisionResult
         RollingCostWitness witness) => new(null, witness);
 }
 
-/// <summary>
-/// Production policy path for C1. It generates the shared physical
-/// candidate set once, performs only the named mechanism gate/assessment, maps
-/// the exact hierarchy to the solver port, and independently validates every
-/// solver or fallback fleet selection before returning it to Runner.
-/// </summary>
+/// <summary>Generates and filters C1 candidates, then independently validates the selected fleet plan.</summary>
 public sealed class SolverBackedRidePoolingPolicy
 {
     private readonly InsertionCandidateGenerator _generator;
@@ -106,18 +60,15 @@ public sealed class SolverBackedRidePoolingPolicy
 
     public SolverBackedRidePoolingPolicy(
         ICandidateSelectionSolver solver,
-        InsertionCandidateGenerator? generator = null,
-        HardVectorCandidateAssessor? hardAssessor = null,
-        CommitmentDecisionValidator? commitmentValidator = null,
-        PhysicalPlanValidator? physicalValidator = null)
+        CommitmentDecisionValidator? commitmentValidator = null)
     {
         ArgumentNullException.ThrowIfNull(solver);
-        _generator = generator ?? new InsertionCandidateGenerator();
-        _hardAssessor = hardAssessor ?? new HardVectorCandidateAssessor();
+        _generator = new InsertionCandidateGenerator();
+        _hardAssessor = new HardVectorCandidateAssessor();
         _selector = new SolverBackedFleetSelector(solver);
         _commitmentValidator = commitmentValidator
             ?? new CommitmentDecisionValidator();
-        _physicalValidator = physicalValidator ?? new PhysicalPlanValidator();
+        _physicalValidator = new PhysicalPlanValidator();
     }
 
     public SolverBackedPolicyDecisionResult Decide(
@@ -148,12 +99,11 @@ public sealed class SolverBackedRidePoolingPolicy
             return SolverBackedPolicyDecisionResult.Failure(
                 new RollingCostWitness(
                     accounting.Failure!.Code,
-                    accounting.Failure.Message,
-                    Dimension: accounting.Failure.Dimension));
+                    accounting.Failure.Message));
         }
 
         var assessed = _hardAssessor.AssessAndFilter(
-            context, generated.VehicleCandidates!, requireSafetyNoOp: true);
+            context, generated.VehicleCandidates!);
         if (!assessed.IsSuccess)
         {
             return AssessmentFailure(assessed.Witness!);
@@ -168,7 +118,7 @@ public sealed class SolverBackedRidePoolingPolicy
         {
             var validation = validator.Validate(new FleetSelection([], 0, 0));
             return validation.IsValid
-                ? Success(validator, generated.Diagnostics, null, context.Policies)
+                ? Success(validator, generated.Diagnostics, null)
                 : SolverBackedPolicyDecisionResult.Failure(
                     new RollingCostWitness(validation.ReasonCode!, validation.Message!));
         }
@@ -176,15 +126,14 @@ public sealed class SolverBackedRidePoolingPolicy
         var selected = _selector.SelectCoupled(
             candidates, policyOptions.ExecutionBudget, accounting.Value!, validator);
         return selected.IsSuccess
-            ? Success(validator, generated.Diagnostics, selected.Selection!.Execution, context.Policies)
+            ? Success(validator, generated.Diagnostics, selected.Selection!.Execution)
             : SolverBackedPolicyDecisionResult.Failure(selected.Witness!);
     }
 
     private static SolverBackedPolicyDecisionResult Success(
         FullFleetValidator validator,
         CandidateGenerationDiagnostics diagnostics,
-        CandidateSelectionExecutionResult? execution,
-        ICommitmentPolicyProvider policies) =>
+        CandidateSelectionExecutionResult? execution) =>
         SolverBackedPolicyDecisionResult.Success(
             new SolverBackedPolicyDecision(
                 validator.Decision! with
@@ -192,7 +141,6 @@ public sealed class SolverBackedRidePoolingPolicy
                     SelectionExecution = execution,
                     GenerationDiagnostics = diagnostics,
                 },
-                policies,
                 validator.CommitmentValidation!));
 
     private static SolverBackedPolicyDecisionResult AssessmentFailure(
@@ -200,11 +148,7 @@ public sealed class SolverBackedRidePoolingPolicy
         SolverBackedPolicyDecisionResult.Failure(
             new RollingCostWitness(
                 "COMMITMENT_ASSESSMENT_FAILED",
-                witness.Message,
-                witness.VehicleId,
-                witness.RequestId,
-                witness.CandidateId,
-                witness.Dimension));
+                witness.Message));
 
     private sealed class FullFleetValidator(
         CommitmentMechanismContext context,

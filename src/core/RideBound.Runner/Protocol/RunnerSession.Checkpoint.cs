@@ -54,13 +54,13 @@ public sealed partial class RunnerSession
         var (before, after) = CheckpointPayloadCodec.SplitAtEmptyOnlineState(canonicalShell);
 
         return RunnerSessionResult.FromStreamed(new StreamedResponse(
-            "checkpoint", [before, .. canonical.Parts, after]));
+            [before, .. canonical.Parts, after]));
     }
 
     private Sha256Hex CheckpointStateHash(OnlineState state, CanonicalSegments canonical) =>
-        (UsesLightAuditHash, state.Run.AppliedEpoch) switch
+        (_c1Configuration is not null, state.Run.AppliedEpoch) switch
         {
-            (true, _) => CalculateLightStateIdentityHash(state),
+            (true, _) => CalculateOnlineStateIdentityHash(state),
             (_, 0) => _stateHash,
             _ => OnlineStateCanonicalizer.HashV1(canonical),
         };

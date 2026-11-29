@@ -88,8 +88,7 @@ public sealed class RollingCostPolicy
             return RollingCostDecisionResult.Failure(
                 new RollingCostWitness(
                     accounting.Failure!.Code,
-                    accounting.Failure.Message,
-                    Dimension: accounting.Failure.Dimension));
+                    accounting.Failure.Message));
         }
 
         var candidates = generation.VehicleCandidates!;

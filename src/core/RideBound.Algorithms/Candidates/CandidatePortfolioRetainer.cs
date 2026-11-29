@@ -4,23 +4,12 @@ using RideBound.Domain.Routes;
 namespace RideBound.Algorithms.Candidates;
 
 public sealed record CandidateRetentionResult(
-    IReadOnlyList<InsertionCandidate> Retained,
-    IReadOnlyList<InsertionCandidate> Omitted);
+    IReadOnlyList<InsertionCandidate> Retained);
 
-/// <summary>
-/// Reduces a physically feasible per-vehicle candidate pool without allowing
-/// route variants of one service set to hide every alternative service set.
-/// The v1 portfolio also reserves, when capacity permits, the route variant
-/// that changes the incumbent prefix and incumbent schedule the least.
-/// </summary>
+/// <summary>Caps the candidate pool while preserving service sets and stable route variants.</summary>
 public sealed class CandidatePortfolioRetainer
 {
-    /// <summary>
-    /// Retains from a pool the caller has already put in <see cref="Rank"/>
-    /// order. Ranking is this type's precondition, so a caller that had to rank
-    /// anyway must not pay for a second sort; the order is still verified here
-    /// rather than trusted.
-    /// </summary>
+    /// <summary>Checks the existing <see cref="Rank"/> order before retaining candidates.</summary>
     public CandidateRetentionResult RetainRanked(
         IReadOnlyList<InsertionCandidate> rankedCandidates,
         int maximumCandidates)
@@ -73,7 +62,7 @@ public sealed class CandidatePortfolioRetainer
 
         if (ranked.Length <= maximumCandidates)
         {
-            return new CandidateRetentionResult(ranked, []);
+            return new CandidateRetentionResult(ranked);
         }
 
         var slotCount = maximumCandidates - 1;
@@ -83,20 +72,9 @@ public sealed class CandidatePortfolioRetainer
             slotCount);
 
         retained.Add(declaredNoOp);
-        var retainedIds = retained
-            .Select(candidate => candidate.CandidateId)
-            .ToHashSet(StringComparer.Ordinal);
-        var omitted = ranked
-            .Where(candidate => !retainedIds.Contains(candidate.CandidateId))
-            .ToArray();
-        return new CandidateRetentionResult(retained.AsReadOnly(), omitted);
+        return new CandidateRetentionResult(retained.AsReadOnly());
     }
 
-    /// <summary>
-    /// Fails closed when a caller claims a ranked pool that is not in
-    /// <see cref="Rank"/> order. Verification is one linear comparison sweep, so
-    /// skipping the redundant sort never costs the invariant.
-    /// </summary>
     private static void RequireRankOrder(
         IReadOnlyList<InsertionCandidate> rankedCandidates)
     {
@@ -179,10 +157,7 @@ public sealed class CandidatePortfolioRetainer
             var routeStops = candidate.Route.RemainingStops.ToArray();
             var routeById = routeStops.ToDictionary(stop => stop.StopId);
 
-            // A retained variant may reorder the mutable suffix or add a
-            // no-request waypoint, but it cannot silently delete or mutate an
-            // incumbent stop. Stability and service-set dominance both use the
-            // no-op route as their common incumbent baseline.
+            // All variants preserve the incumbent stops in the no-op route.
             if (baselineById.Any(
                     baseline => !routeById.TryGetValue(
                         baseline.Key,
@@ -224,10 +199,7 @@ public sealed class CandidatePortfolioRetainer
             candidate => candidate.CertifiedForwardSlackMilliseconds ?? 0)
         .ThenBy(candidate => candidate.CandidateId, StringComparer.Ordinal);
 
-    /// <summary>
-    /// The pairwise form of <see cref="Rank"/>. It exists so a pre-ranked pool
-    /// can be verified in linear time; the two must stay in exact agreement.
-    /// </summary>
+    // Keep the comparator in sync with Rank.
     private sealed class RankComparer : IComparer<InsertionCandidate>
     {
         public static RankComparer Instance { get; } = new();
@@ -317,15 +289,13 @@ public sealed class CandidatePortfolioRetainer
                 .OrderBy(group => rankById[group[0].CandidateId])
                 .ToArray();
 
-            // Phase A preserves the best-ranked (cheapest) representative of every
-            // service set before spending slots on duplicate route variants.
+            // Preserve the best-ranked route for each service set first.
             foreach (var serviceSet in serviceSets)
             {
                 AddIfRoom(retained, retainedIds, serviceSet[0], slotCount);
             }
 
-            // Phase B reserves the most stable route variant for each set.
-            // If it is also the cost anchor this consumes no additional slot.
+            // Reserve a stable variant when it differs from the cost anchor.
             foreach (var serviceSet in serviceSets)
             {
                 var stabilityAnchor = serviceSet
@@ -337,7 +307,6 @@ public sealed class CandidatePortfolioRetainer
                 AddIfRoom(retained, retainedIds, stabilityAnchor, slotCount);
             }
 
-            // Phase C fills all still-unused slots in rank order.
             foreach (var candidate in cardinalityTier.OrderBy(
                          candidate => rankById[candidate.CandidateId]))
             {

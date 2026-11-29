@@ -9,24 +9,12 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Candidates;
 
-public sealed record ForwardSlackStop(
-    StopId StopId,
-    SimTime ArrivalTime,
-    SimTime ServiceStartTime,
-    SimTime DepartureTime,
-    long WaitingBeforeServiceMilliseconds,
-    long? LocalDeadlineSlackMilliseconds,
-    long? CertifiedDelayBeforeArrivalMilliseconds);
-
 /// <summary>
-/// A conservative delay certificate for a fixed route and fixed projected pickup
-/// schedule. Null delay means unbounded by the remaining hard time constraints.
-/// The profile can prove that a pure delay is safe; exceeding it never proves
-/// infeasibility and therefore cannot replace PhysicalPlanValidator.
+/// Certifies a pure delay for a fixed route and pickup schedule. Null means unbounded.
+/// The physical validator still decides feasibility when a delay exceeds this bound.
 /// </summary>
 public sealed record ForwardSlackProfile(
     CandidateSchedule Schedule,
-    IReadOnlyList<ForwardSlackStop> Stops,
     long? CertifiedDelayAtRouteStartMilliseconds);
 
 public sealed record ForwardSlackProfileBuildResult
@@ -61,13 +49,7 @@ public sealed record ForwardSlackProfileBuildResult
 
 public interface IForwardSlackProfileBuilder
 {
-    /// <param name="serviceQuality">
-    /// The vehicle's exogenous service-quality relaxation, or
-    /// <c>null</c> for strict contractual deadlines. The profile certifies delay
-    /// against the same bounds the physical validator enforces; if the two
-    /// disagreed, a route the validator accepts could still lose its slack
-    /// certificate and be pruned.
-    /// </param>
+    /// <param name="serviceQuality">Deadline allowance shared with physical validation. Null selects strict deadlines.</param>
     ForwardSlackProfileBuildResult Build(
         OnlineState state,
         VehicleState vehicle,
@@ -205,26 +187,11 @@ public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
             }
         }
 
-        var certified = new long?[routeStops.Length];
-
+        long? certified = null;
         for (var index = routeStops.Length - 1; index >= 0; index--)
         {
-            var propagated = index == routeStops.Length - 1
-                ? null
-                : AddSaturating(waiting[index], certified[index + 1]);
-            certified[index] = Minimum(localSlack[index], propagated);
+            certified = Minimum(localSlack[index], AddSaturating(waiting[index], certified));
         }
-
-        var entries = routeStops.Select(
-                (stop, index) => new ForwardSlackStop(
-                    stop.StopId,
-                    scheduledStops[index].ArrivalTime,
-                    scheduledStops[index].ServiceStartTime,
-                    scheduledStops[index].DepartureTime,
-                    waiting[index],
-                    localSlack[index],
-                    certified[index]))
-            .ToArray();
 
         return ForwardSlackProfileBuildResult.Success(
             new ForwardSlackProfile(
@@ -232,10 +199,7 @@ public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
                 {
                     Stops = Array.AsReadOnly(scheduledStops),
                 },
-                Array.AsReadOnly(entries),
-                entries.Length == 0
-                    ? null
-                    : entries[0].CertifiedDelayBeforeArrivalMilliseconds));
+                certified));
     }
 
     private static long? AddSaturating(long left, long? right)
@@ -271,15 +235,7 @@ public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
             message);
 }
 
-/// <summary>
-/// Identity of a slack-profile memo entry. The route is compared by exact
-/// structure rather than by a cryptographic fingerprint: this key never leaves
-/// the process and is not part of any published identity, so paying a framed
-/// SHA-256 over every stop on every lookup bought nothing but collision risk.
-/// The distinguishing power is unchanged — two routes share an entry exactly
-/// when their version, executed count, frozen prefix and mutable suffix are
-/// element-wise equal, which is precisely what the fingerprint encoded.
-/// </summary>
+/// <summary>Keys the slack cache by snapshots, exact route structure and deadline allowance.</summary>
 public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
 {
     private readonly int _hash;
@@ -315,11 +271,7 @@ public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
 
     public string TravelSnapshotHash { get; }
 
-    /// <summary>
-    /// Identity of the service-quality relaxation the profile was certified
-    /// under. Two relaxations produce different slack certificates for the same
-    /// route, so they must not share a memo entry.
-    /// </summary>
+    /// <summary>Separates certificates built under different deadline allowances.</summary>
     public string ServiceQualityDigest { get; }
 
     public static ForwardSlackCacheKey Create(
@@ -371,13 +323,7 @@ public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
             && RoutesEqual(Route, other.Route);
     }
 
-    /// <summary>
-    /// Checks an already-created lookup against the exact inputs of a terminal
-    /// evaluation without allocating and hashing a second cache key. Run and
-    /// vehicle snapshots are immutable reference objects; binding the vehicle
-    /// reference therefore already binds its position, load, rider sets and
-    /// active route.
-    /// </summary>
+    /// <summary>Matches terminal inputs without allocating a second key.</summary>
     internal bool Matches(
         OnlineState state,
         VehicleState vehicle,
@@ -497,21 +443,6 @@ public sealed class ForwardSlackProfileCache
         _maximumEntries = maximumEntries;
     }
 
-    public long HitCount { get; private set; }
-
-    public long MissCount { get; private set; }
-
-    public int EntryCount
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _entries.Count;
-            }
-        }
-    }
-
     public ForwardSlackCacheLookup GetOrBuild(
         OnlineState state,
         VehicleState vehicle,
@@ -532,14 +463,11 @@ public sealed class ForwardSlackProfileCache
         {
             if (_entries.TryGetValue(key, out var cached))
             {
-                HitCount++;
                 return new ForwardSlackCacheLookup(
                     ForwardSlackProfileBuildResult.Success(cached),
                     true,
                     key);
             }
-
-            MissCount++;
         }
 
         var built = _builder.Build(

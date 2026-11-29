@@ -54,9 +54,6 @@ public sealed class CandidatePortfolioRetainerTests
             }
 
             Assert.Equal(cap, portfolio.Retained.Count);
-            Assert.Equal(
-                candidates.Length,
-                portfolio.Retained.Count + portfolio.Omitted.Count);
         }
     }
 
@@ -163,7 +160,7 @@ public sealed class CandidatePortfolioRetainerTests
     }
 
     [Fact]
-    public void Portfolio_is_permutation_deterministic_and_conserves_exact_omission_digest_input()
+    public void Portfolio_keeps_the_same_candidates_when_input_order_changes()
     {
         var candidates = new[]
         {
@@ -185,13 +182,9 @@ public sealed class CandidatePortfolioRetainerTests
             Assert.Equal(
                 expected.Retained.Select(candidate => candidate.CandidateId),
                 actual.Retained.Select(candidate => candidate.CandidateId));
-            Assert.Equal(
-                expected.Omitted.Select(candidate => candidate.CandidateId),
-                actual.Omitted.Select(candidate => candidate.CandidateId));
         }
 
         Assert.Equal(3, expected.Retained.Count);
-        Assert.Equal(2, expected.Omitted.Count);
     }
 
     [Fact]

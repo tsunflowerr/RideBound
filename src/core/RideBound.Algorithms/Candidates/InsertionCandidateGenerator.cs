@@ -121,10 +121,7 @@ public sealed partial class InsertionCandidateGenerator
         var prunedById =
             new Dictionary<string, CandidatePruneWitness>(StringComparer.Ordinal);
 
-        // Probe the unchanged active route first. Whatever it can no
-        // longer honour on the two service-quality dimensions is exogenous by
-        // construction. The resulting relaxation is applied only to the safety
-        // no-op; every changed candidate stays strictly contractual.
+        // Relax service deadlines only for the unchanged route.
         var probe = _validator.ProbeServiceQuality(
             state.Run,
             vehicle.Id,
@@ -168,7 +165,6 @@ public sealed partial class InsertionCandidateGenerator
             return VehicleGenerationResult.Failure(noOpFailure);
         }
 
-        // Only the unchanged no-op can use the probed allowance.
         var exploration = options.ExactSmallMode
             ? ExploreExact(state, vehicle, pendingRequests, feasibleById, prunedById)
             : ExploreBestFirst(state, vehicle, pendingRequests, options, feasibleById, prunedById);
@@ -209,10 +205,7 @@ public sealed partial class InsertionCandidateGenerator
             breaches);
     }
 
-    /// <summary>
-    /// Evaluates the unchanged active route as the safety no-op candidate, under the probed
-    /// allowance. Returns the failure witness when the route cannot be kept, otherwise null.
-    /// </summary>
+    /// <summary>Returns a witness when the active route cannot serve as the no-op.</summary>
     private CandidateGenerationWitness? EvaluateNoOp(
         OnlineState state,
         VehicleState vehicle,
@@ -388,9 +381,7 @@ public sealed partial class InsertionCandidateGenerator
 
         var baseStops = node.Suffix;
 
-        // Every child of this expansion serves exactly the same request set, so
-        // the inserted-request list is built once and shared as an immutable
-        // snapshot instead of being rebuilt per child.
+        // All children share the same immutable request set.
         var insertedBuffer = new RequestId[node.InsertedRequestIds.Count + 1];
 
         for (var index = 0; index < node.InsertedRequestIds.Count; index++)
@@ -439,7 +430,6 @@ public sealed partial class InsertionCandidateGenerator
     {
         var remaining = requests.Count - node.RequestIndex;
         var potentialAccepted = node.InsertedRequestIds.Count + remaining;
-        var mandatoryService = node.MandatoryServiceMilliseconds;
 
         var route = node.RequestIndex == 0 && rootIsActiveRoute
             ? vehicle.Route
@@ -466,7 +456,6 @@ public sealed partial class InsertionCandidateGenerator
 
         return new SearchPriority(
             -potentialAccepted,
-            mandatoryService,
             slack is null ? 0 : 1,
             -(slack ?? 0),
             node);
@@ -481,11 +470,7 @@ public sealed partial class InsertionCandidateGenerator
             suffix.ToArray(),
             Array.AsReadOnly(insertedRequestIds.ToArray()));
 
-    /// <summary>
-    /// Builds a node from a suffix array the caller has just allocated and will
-    /// not touch again, and from an already immutable inserted-request snapshot.
-    /// This avoids re-copying both sequences on the expansion hot path.
-    /// </summary>
+    // Takes ownership of the suffix array to avoid copying it in the search loop.
     private static ExplorationNode CreateOwnedNode(
         int requestIndex,
         RouteStop[] ownedSuffix,
@@ -628,13 +613,7 @@ public sealed partial class InsertionCandidateGenerator
                 relocationRole));
     }
 
-    /// <summary>
-    /// A search node. <see cref="StableId"/> and the projected route are both
-    /// derived, deterministic and expensive, so they are computed at most once
-    /// and only if something actually asks for them. The frontier holds far
-    /// more nodes than the work budget can expand, and the priority comparison
-    /// only reaches the identity tie-break when every earlier key ties.
-    /// </summary>
+    // Compute the projected route and tie-break digest only when needed.
     private sealed class ExplorationNode(
         int requestIndex,
         IReadOnlyList<RouteStop> suffix,
@@ -642,7 +621,6 @@ public sealed partial class InsertionCandidateGenerator
     {
         private string? _stableId;
         private DomainResult<RoutePlan>? _projection;
-        private long? _mandatoryServiceMilliseconds;
 
         public int RequestIndex { get; } = requestIndex;
 
@@ -653,18 +631,7 @@ public sealed partial class InsertionCandidateGenerator
 
         public ForwardSlackCacheLookup? SlackLookup { get; private set; }
 
-        public long MandatoryServiceMilliseconds =>
-            _mandatoryServiceMilliseconds ??= Suffix.Aggregate(
-                0L,
-                (total, stop) => SaturatingAdd(
-                    total,
-                    stop.ServiceDuration.Milliseconds));
-
-        /// <remarks>
-        /// The digest still ends with the token "no-repair", which marked a node outside the removed
-        /// waiting-incumbent repair search (B4). Node ids order the frontier on ties, so the token
-        /// keeps that order unchanged.
-        /// </remarks>
+        // Preserve the legacy digest token for stable tie-break order.
         public string StableId => _stableId ??= $"{RequestIndex:D8}:" +
             CandidateIdentity.CreateSearchNodeDigest(
                 Suffix.Select(stop => stop.StopId.Value)
@@ -693,14 +660,9 @@ public sealed partial class InsertionCandidateGenerator
         ExplorationNode Node,
         SearchPriority Priority);
 
-    /// <summary>
-    /// The tie-break key carries the node rather than its identity string so
-    /// that the identity digest is only computed when the comparison actually
-    /// reaches it. The resulting order is unchanged.
-    /// </summary>
+    // Inserted stops have zero dwell, so total dwell ties within each frontier.
     private readonly record struct SearchPriority(
         int NegativePotentialAcceptedCount,
-        long MandatoryServiceLowerBound,
         int SlackBoundClass,
         long NegativeCertifiedSlack,
         ExplorationNode Node);
@@ -713,10 +675,6 @@ public sealed partial class InsertionCandidateGenerator
         {
             var comparison = left.NegativePotentialAcceptedCount.CompareTo(
                 right.NegativePotentialAcceptedCount);
-            comparison = comparison != 0
-                ? comparison
-                : left.MandatoryServiceLowerBound.CompareTo(
-                    right.MandatoryServiceLowerBound);
             comparison = comparison != 0
                 ? comparison
                 : left.SlackBoundClass.CompareTo(right.SlackBoundClass);

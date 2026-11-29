@@ -17,7 +17,7 @@ public sealed class InsertionCandidateGeneratorTests
 
         var result = _generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var candidates = Assert.Single(result.VehicleCandidates!).Candidates;
@@ -45,7 +45,7 @@ public sealed class InsertionCandidateGeneratorTests
 
         var result = _generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var candidates = Assert.Single(result.VehicleCandidates!).Candidates;
@@ -86,10 +86,10 @@ public sealed class InsertionCandidateGeneratorTests
 
         var first = _generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
         var second = _generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
 
         Assert.True(first.IsSuccess, first.Witness?.Message);
         Assert.True(second.IsSuccess, second.Witness?.Message);
@@ -114,7 +114,7 @@ public sealed class InsertionCandidateGeneratorTests
 
         var result = _generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var set = Assert.Single(result.VehicleCandidates!);
@@ -124,30 +124,6 @@ public sealed class InsertionCandidateGeneratorTests
         Assert.Equal("CAPACITY", prune.Code);
         Assert.Equal(request.Id, Assert.Single(prune.NewRequestIds));
         Assert.NotNull(prune.PhysicalWitness);
-    }
-
-    [Fact]
-    public void Exact_mode_fails_instead_of_silently_truncating()
-    {
-        var request = AlgorithmTestData.PendingRequest();
-        var waypoint = new RouteStop(
-            new StopId("waypoint"),
-            AlgorithmTestData.NodeThree,
-            RouteStopKind.Waypoint,
-            null,
-            new Duration(0));
-        var state = AlgorithmTestData.CreateState(
-            [request],
-            [AlgorithmTestData.Vehicle(mutableSuffix: [waypoint])]);
-
-        var result = _generator.Generate(
-            state,
-            new CandidateGenerationOptions(2, 1, exactSmallMode: true));
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(
-            CandidateGenerationFailureCodes.ExactSmallCandidateCapExceeded,
-            result.Witness?.Code);
     }
 
     [Fact]
@@ -164,7 +140,7 @@ public sealed class InsertionCandidateGeneratorTests
             [request],
             [AlgorithmTestData.Vehicle(mutableSuffix: [waypoint])]);
         var options =
-            new CandidateGenerationOptions(2, 1, exactSmallMode: false);
+            new CandidateGenerationOptions(2, 1);
 
         var first = _generator.Generate(state, options);
         var second = _generator.Generate(state, options);
@@ -194,7 +170,7 @@ public sealed class InsertionCandidateGeneratorTests
 
         var result = _generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 2, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 2));
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var candidates = Assert.Single(result.VehicleCandidates!).Candidates;

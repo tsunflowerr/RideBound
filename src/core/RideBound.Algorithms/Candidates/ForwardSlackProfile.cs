@@ -61,13 +61,7 @@ public interface IForwardSlackProfileBuilder
 
 public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
 {
-    private readonly CandidateScheduleEvaluator _scheduleEvaluator;
-
-    public ForwardSlackProfileBuilder(
-        CandidateScheduleEvaluator? scheduleEvaluator = null)
-    {
-        _scheduleEvaluator = scheduleEvaluator ?? new CandidateScheduleEvaluator();
-    }
+    private readonly CandidateScheduleEvaluator _scheduleEvaluator = new();
 
     public ForwardSlackProfileBuildResult Build(
         OnlineState state,

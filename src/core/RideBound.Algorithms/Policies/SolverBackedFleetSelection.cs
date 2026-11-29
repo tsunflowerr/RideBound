@@ -44,11 +44,7 @@ public static class SolverBackedSelectionFailureCodes
         "SOLVER_DID_NOT_PRODUCE_SELECTION";
 }
 
-/// <summary>
-/// Maps the exact policy objective hierarchy onto the portable assignment model.
-/// Stable candidate-ID tie-breaking is represented as one ordered rank objective
-/// per canonical vehicle, avoiding a weighted scalar or solver enumeration order.
-/// </summary>
+/// <summary>Maps policy objectives to the solver, with candidate-ID ranks in vehicle order.</summary>
 public sealed class SolverBackedFleetSelector
 {
     private readonly ICandidateSelectionSolver _solver;
@@ -279,8 +275,7 @@ public sealed class SolverBackedFleetSelector
 
         public MappedSelectionResult Map(CandidateSelectionSolution solution)
         {
-            // Check the IDs and objective vector against this exact problem before
-            // mapping a result returned by a pluggable solver.
+            // Bind the solver result to this exact assignment model.
             var canonical = CandidateSelectionSolution.Create(Problem!, solution.SelectedOptionIds);
             if (!canonical.IsSuccess
                 || !canonical.Value!.ObjectiveValues.SequenceEqual(solution.ObjectiveValues))

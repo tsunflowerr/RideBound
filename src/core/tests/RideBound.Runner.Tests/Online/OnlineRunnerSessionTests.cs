@@ -505,9 +505,9 @@ public sealed partial class OnlineRunnerSessionTests
 
     private static CheckpointPayload ReadCheckpoint(RunnerSession session)
     {
-        var response = session.Process(CreateCheckpointRequest()).Response;
-        Assert.Equal("checkpoint", response?.MessageType.Value);
-        var decoded = CheckpointPayloadCodec.Decode(response!.Payload);
+        var response = ReadStreamedEnvelope(session.Process(CreateCheckpointRequest()));
+        Assert.Equal("checkpoint", response.MessageType.Value);
+        var decoded = CheckpointPayloadCodec.Decode(response.Payload);
         Assert.True(decoded.IsSuccess, decoded.Error?.Message);
         return decoded.Value!;
     }

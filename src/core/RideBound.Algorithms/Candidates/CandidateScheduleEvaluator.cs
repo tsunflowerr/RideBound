@@ -39,12 +39,7 @@ public sealed record CandidateScheduleEvaluationResult
 
 public sealed class CandidateScheduleEvaluator
 {
-    private readonly RouteScheduleProjector _projector;
-
-    public CandidateScheduleEvaluator(RouteScheduleProjector? projector = null)
-    {
-        _projector = projector ?? new RouteScheduleProjector();
-    }
+    private readonly RouteScheduleProjector _projector = new();
 
     public CandidateScheduleEvaluationResult Evaluate(
         OnlineState state,

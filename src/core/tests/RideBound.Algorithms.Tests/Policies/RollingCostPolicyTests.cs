@@ -9,7 +9,7 @@ namespace RideBound.Algorithms.Tests.Policies;
 public sealed class RollingCostPolicyTests
 {
     private static readonly CandidateGenerationOptions ExactOptions =
-        new(10_000, 4, exactSmallMode: true);
+        new(10_000, 4);
 
     [Fact]
     public void Lower_integer_operational_cost_wins_across_two_vehicles()

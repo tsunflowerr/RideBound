@@ -2,11 +2,7 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Application.Optimization;
 
-/// <summary>
-/// Keeps candidate generation, semantic validation and solver search budgets
-/// separate. Observed wall time is deliberately absent: deterministic work is
-/// the only input allowed to change a replay outcome.
-/// </summary>
+/// <summary>Separate deterministic budgets for generation, validation and solving.</summary>
 public sealed class DeterministicCandidateSelectionExecutionBudget
 {
     private DeterministicCandidateSelectionExecutionBudget(
@@ -51,9 +47,7 @@ public sealed class DeterministicCandidateSelectionExecutionBudget
     }
 }
 
-/// <summary>
-/// Audited generation and validation work produced before selection.
-/// </summary>
+/// <summary>Generation and validation work already charged to the budget.</summary>
 public sealed class CandidateSelectionPreSolveAccounting
 {
     private CandidateSelectionPreSolveAccounting(
@@ -82,8 +76,7 @@ public sealed class CandidateSelectionPreSolveAccounting
                 or > DomainLimits.MaxCanonicalInteger
             || consumedValidationWorkUnits > budget.MaximumValidationWorkUnits)
         {
-            // The message predates the removal of the candidate-loss digest and is kept
-            // byte for byte: it reaches the error frame of an over-budget decision.
+            // Preserve the published error text for an over-budget decision.
             return DomainResult<CandidateSelectionPreSolveAccounting>.Fail(
                 CandidateSelectionFailureCodes.InvalidExecutionAccounting,
                 "Pre-solve counters must fit their stage budgets and candidate loss requires a stable digest.",
@@ -128,11 +121,7 @@ public sealed record CandidateSelectionValidationResult
     }
 }
 
-/// <summary>
-/// Implementations must perform the independent semantic/full-state validation
-/// appropriate to their publication boundary. Model feasibility alone is not a
-/// substitute for this check.
-/// </summary>
+/// <summary>Checks the selected plan against the state before publication.</summary>
 public interface ICandidateSelectionSolutionValidator
 {
     CandidateSelectionValidationResult Validate(
@@ -150,33 +139,20 @@ public enum CandidateSelectionExecutionPath
 
 public sealed record CandidateSelectionValidationWitness(
     CandidateSelectionExecutionPath AttemptedPath,
-    IReadOnlyList<string> SelectedOptionIds,
     string ReasonCode,
     string Message);
 
 public sealed record CandidateSelectionExecutionDiagnostics(
     long ConsumedGenerationWorkUnits,
     long ConsumedValidationWorkUnits,
-    CandidateSelectionSolveStatus PrimarySolveStatus,
-    CandidateSelectionSolverDiagnostics PrimarySolverDiagnostics,
     CandidateSelectionExecutionPath ExecutionPath,
-    long FallbackValidationAttempts,
-    bool PrimaryIncumbentRejected,
-    IReadOnlyList<CandidateSelectionValidationWitness> ValidationWitnesses)
-{
-    public bool SolverLossOccurred =>
-        PrimarySolveStatus != CandidateSelectionSolveStatus.Optimal;
-}
+    IReadOnlyList<CandidateSelectionValidationWitness> ValidationWitnesses);
 
 public sealed record CandidateSelectionExecutionResult(
     CandidateSelectionSolveResult SolveResult,
     CandidateSelectionExecutionDiagnostics Diagnostics);
 
-/// <summary>
-/// Executes the solver and a deterministic, independently validated fallback
-/// portfolio. It never uses an unvalidated incumbent and never fabricates an
-/// incident-recovery result.
-/// </summary>
+/// <summary>Validates the solver incumbent and each fallback before publication.</summary>
 public sealed class SafeCandidateSelectionExecutor
 {
     private readonly ICandidateSelectionSolver _solver;
@@ -211,8 +187,6 @@ public sealed class SafeCandidateSelectionExecutor
 
         var primary = _solver.Solve(problem, budget.SolverBudget);
         var consumedValidation = preSolveAccounting.ConsumedValidationWorkUnits;
-        var fallbackAttempts = 0L;
-        var primaryRejected = false;
         var validationWitnesses = new List<CandidateSelectionValidationWitness>();
 
         if (primary.Solution is not null)
@@ -232,8 +206,6 @@ public sealed class SafeCandidateSelectionExecutor
             {
                 return ValidationBudgetFailure();
             }
-
-            primaryRejected = true;
         }
 
         var noOp = CandidateSelectionSolution.Create(
@@ -244,7 +216,6 @@ public sealed class SafeCandidateSelectionExecutor
 
         if (noOp.IsSuccess)
         {
-            fallbackAttempts++;
             var noOpValidation = Validate(
                 noOp.Value!,
                 CandidateSelectionExecutionPath.SafeNoOp);
@@ -266,7 +237,6 @@ public sealed class SafeCandidateSelectionExecutor
 
         foreach (var greedy in CreateGreedySingleRequestSolutions(problem))
         {
-            fallbackAttempts++;
             var greedyValidation = Validate(
                 greedy,
                 CandidateSelectionExecutionPath.GreedySingleRequest);
@@ -312,7 +282,6 @@ public sealed class SafeCandidateSelectionExecutor
             validationWitnesses.Add(
                 new CandidateSelectionValidationWitness(
                     attemptedPath,
-                    Array.AsReadOnly(solution.SelectedOptionIds.ToArray()),
                     validation.ReasonCode!,
                     validation.Message!));
             return ValidationAttempt.Invalid;
@@ -356,11 +325,7 @@ public sealed class SafeCandidateSelectionExecutor
                 new CandidateSelectionExecutionDiagnostics(
                     preSolveAccounting.ConsumedGenerationWorkUnits,
                     consumedValidation,
-                    primary.Status,
-                    primary.Diagnostics,
                     path,
-                    fallbackAttempts,
-                    primaryRejected,
                     validationWitnesses.AsReadOnly()));
     }
 

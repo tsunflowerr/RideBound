@@ -9,22 +9,14 @@ namespace RideBound.Algorithms.Candidates;
 
 public sealed partial class InsertionCandidateGenerator
 {
-    private readonly PhysicalPlanValidator _validator;
+    private readonly PhysicalPlanValidator _validator = new();
     private readonly ForwardSlackProfileCache _slackCache;
-    private readonly CandidatePortfolioRetainer _portfolioRetainer;
+    private readonly CandidatePortfolioRetainer _portfolioRetainer = new();
     private readonly WaitingRiderRelocationBuilder _relocationBuilder = new();
 
-    public InsertionCandidateGenerator(
-        PhysicalPlanValidator? validator = null,
-        CandidateScheduleEvaluator? scheduleEvaluator = null,
-        ForwardSlackProfileCache? slackCache = null,
-        CandidatePortfolioRetainer? portfolioRetainer = null)
+    public InsertionCandidateGenerator(ForwardSlackProfileCache? slackCache = null)
     {
-        _validator = validator ?? new PhysicalPlanValidator();
-        _slackCache = slackCache ?? new ForwardSlackProfileCache(
-            new ForwardSlackProfileBuilder(scheduleEvaluator));
-        _portfolioRetainer = portfolioRetainer
-            ?? new CandidatePortfolioRetainer();
+        _slackCache = slackCache ?? new ForwardSlackProfileCache();
     }
 
     public CandidateGenerationResult Generate(
@@ -49,17 +41,6 @@ public sealed partial class InsertionCandidateGenerator
             .ThenBy(value => value.ArrivalTime.Milliseconds)
             .ThenBy(value => value.Id.Value, StringComparer.Ordinal)
             .ToArray();
-
-        if (options.ExactSmallMode
-            && pendingRequests.Length > options.MaximumNewRequestsPerVehicle)
-        {
-            return CandidateGenerationResult.Failure(
-                new CandidateGenerationWitness(
-                    CandidateGenerationFailureCodes.ExactSmallRequestBoundExceeded,
-                    "Exact-small mode cannot omit pending requests above its published request bound.",
-                    RequestId: pendingRequests[options.MaximumNewRequestsPerVehicle].Id,
-                    Dimension: "maximumNewRequestsPerVehicle"));
-        }
 
         var requests = pendingRequests
             .Take(options.MaximumNewRequestsPerVehicle)
@@ -165,25 +146,14 @@ public sealed partial class InsertionCandidateGenerator
             return VehicleGenerationResult.Failure(noOpFailure);
         }
 
-        var exploration = options.ExactSmallMode
-            ? ExploreExact(state, vehicle, pendingRequests, feasibleById, prunedById)
-            : ExploreBestFirst(state, vehicle, pendingRequests, options, feasibleById, prunedById);
+        var exploration = ExploreBestFirst(
+            state, vehicle, pendingRequests, options, feasibleById, prunedById);
 
         var beforeCap = feasibleById.Values.ToArray();
         IReadOnlyList<InsertionCandidate> retained = beforeCap;
 
         if (beforeCap.Length > options.MaximumCandidatesPerVehicle)
         {
-            if (options.ExactSmallMode)
-            {
-                return VehicleGenerationResult.Failure(
-                    new CandidateGenerationWitness(
-                        CandidateGenerationFailureCodes.ExactSmallCandidateCapExceeded,
-                        "Exact-small candidate count exceeded the configured cap.",
-                        vehicle.Id,
-                        Dimension: "maximumCandidatesPerVehicle"));
-            }
-
             var ranked = CandidatePortfolioRetainer.Rank(beforeCap).ToArray();
             var retention = _portfolioRetainer.RetainRanked(
                 ranked,
@@ -258,38 +228,6 @@ public sealed partial class InsertionCandidateGenerator
               $"dimension={witness.Dimension ?? "<none>"};" +
               $"expected={witness.Expected?.ToString() ?? "<none>"};" +
               $"actual={witness.Actual?.ToString() ?? "<none>"}]";
-
-    private ExplorationResult ExploreExact(
-        OnlineState state,
-        VehicleState vehicle,
-        IReadOnlyList<RideRequest> requests,
-        Dictionary<string, InsertionCandidate> feasibleById,
-        Dictionary<string, CandidatePruneWitness> prunedById)
-    {
-        var workUnits = 0L;
-        Visit(CreateNode(0, vehicle.Route.MutableSuffix, []));
-        return new ExplorationResult(workUnits, IsComplete: true);
-
-        void Visit(ExplorationNode node)
-        {
-            workUnits++;
-
-            if (node.RequestIndex < requests.Count)
-            {
-                foreach (var child in Expand(node, requests[node.RequestIndex]))
-                {
-                    Visit(child);
-                }
-
-                return;
-            }
-
-            if (node.InsertedRequestIds.Count > 0)
-            {
-                EvaluateTerminal(state, vehicle, node, feasibleById, prunedById);
-            }
-        }
-    }
 
     private ExplorationResult ExploreBestFirst(
         OnlineState state,

@@ -10,10 +10,7 @@ public sealed record CommitmentLockWitness(
 
 public sealed class CommitmentLockEvaluator
 {
-    /// <summary>
-    /// Rule of a drop ETA later than both the initial promise plus the slack and the
-    /// exogenous projection.
-    /// </summary>
+    /// <summary>Drop ETA exceeds both the initial deadline and the kept-route ETA.</summary>
     public const string DeadlineCapRule = "deadline_cap";
 
     public IReadOnlyList<CommitmentLockWitness> Evaluate(
@@ -39,9 +36,7 @@ public sealed class CommitmentLockEvaluator
                 "Lock evaluation request and promise identities must match.");
         }
 
-        // The rules in order: the accepted assignment, then onboard, then final confirmation.
-        // Waiting-rider relocation lifts only the accepted-assignment vehicle lock, and only for a
-        // confirmed waiting rider; the onboard and configured rules still apply.
+        // Only a confirmed waiting rider may move to another vehicle.
         var acceptedLocks = policy.WaitingRiderRelocation
             && request.Lifecycle == RequestLifecycle.WaitingPickup
                 ? PromiseLock.None
@@ -83,8 +78,7 @@ public sealed class CommitmentLockEvaluator
             .ThenBy(value => value.Rule, StringComparer.Ordinal)
             .ToList();
 
-        // The deadline witness goes last, so a lock witness keeps its position
-        // and callers reading the first witness still see the lock.
+        // Append the deadline witness after the ordered lock witnesses.
         if (policy.DropEtaDeadlineSlackPermille is not null)
         {
             AddDeadlineWitness(
@@ -124,14 +118,6 @@ public sealed class CommitmentLockEvaluator
                 new CommitmentLockWitness(requestId, "pickup_stop", rule));
         }
 
-        if ((locks & PromiseLock.DropStop) != 0
-            && (previous.DropStopId != candidate.DropStopId
-                || previous.DropNodeId != candidate.DropNodeId))
-        {
-            witnesses.Add(
-                new CommitmentLockWitness(requestId, "drop_stop", rule));
-        }
-
         if ((locks & PromiseLock.PickupEta) != 0
             && Violates(
                 previous.PickupEta,
@@ -141,26 +127,9 @@ public sealed class CommitmentLockEvaluator
             witnesses.Add(
                 new CommitmentLockWitness(requestId, "pickup_eta_ms", rule));
         }
-
-        if ((locks & PromiseLock.DropEta) != 0
-            && Violates(
-                previous.DropEta,
-                candidate.DropEta,
-                (ratchetLocks & PromiseLock.DropEta) != 0))
-        {
-            witnesses.Add(
-                new CommitmentLockWitness(requestId, "drop_eta_ms", rule));
-        }
     }
 
-    /// <summary>
-    /// Every lock above compares the candidate with the exogenous projection, so
-    /// exogenous drift never trips a lock. The deadline compares it with the
-    /// rider's initial promise instead. It is a gate that lives next to the locks,
-    /// not a lock. The deadline is relaxed: it also requires the candidate to be
-    /// later than the exogenous projection, so it fails only past
-    /// max(initial + slack, kept route) and drift alone never trips it.
-    /// </summary>
+    /// <summary>Rejects a decision that delays drop-off past both its deadline and the kept route.</summary>
     private static void AddDeadlineWitness(
         ICollection<CommitmentLockWitness> witnesses,
         RideRequest request,
@@ -184,16 +153,11 @@ public sealed class CommitmentLockEvaluator
                 nameof(anchor));
         }
 
-        // The slack-proportional share of this rider's first promise (scaled by its Shadow class
-        // under a shadow-allocated policy).
         var slack = policy.DeadlineSlackFor(anchor, request.MaxRideTime, shadowAllocation)
             ?? throw new InvalidOperationException("A deadline rule has no slack.");
 
-        // Both values are canonical non-negative integers below 2^53, so the
-        // difference fits in a long.
         var shift = candidate.DropEta.Milliseconds - anchor.DropEta.Milliseconds;
 
-        // The kept route has candidate == exogenous, so the deadline never rejects it.
         if (shift > slack.Milliseconds
             && candidate.DropEta.Milliseconds > exogenous.DropEta.Milliseconds)
         {
@@ -202,10 +166,7 @@ public sealed class CommitmentLockEvaluator
         }
     }
 
-    /// <summary>
-    /// An exact lock rejects any movement. A ratcheted lock rejects only movement
-    /// that makes the promise later, so the decision may still improve it.
-    /// </summary>
+    /// <summary>Exact locks require equality. A ratchet allows earlier pickup.</summary>
     private static bool Violates(SimTime before, SimTime after, bool ratcheted) =>
         ratcheted
             ? after.Milliseconds > before.Milliseconds

@@ -125,7 +125,8 @@ public sealed class SolverBackedFleetSelectionTests
         Assert.Equal(
             "noop",
             Assert.Single(result.Selection.Selection.VehiclePlans).Candidate.CandidateId);
-        Assert.True(result.Selection.Execution.Diagnostics.PrimaryIncumbentRejected);
+        Assert.Contains(result.Selection.Execution.Diagnostics.ValidationWitnesses,
+            witness => witness.AttemptedPath == CandidateSelectionExecutionPath.ValidatedIncumbent);
     }
 
     private static SolverBackedFleetSelectionResult Select(
@@ -192,7 +193,7 @@ public sealed class SolverBackedFleetSelectionTests
             [first, second],
             [AlgorithmTestData.Vehicle(AlgorithmTestData.VehicleOne),
                 AlgorithmTestData.Vehicle(AlgorithmTestData.VehicleTwo)]);
-        var options = new CandidateGenerationOptions(100, 2, exactSmallMode: true);
+        var options = new CandidateGenerationOptions(100, 2);
         var policy = new RollingCostPolicy();
         var expected = policy.Decide(state, options);
         var actual = policy.DecideWithSolver(state, options, new ExactTestSolver(), Budget());
@@ -232,7 +233,6 @@ public sealed class SolverBackedFleetSelectionTests
         var decision = result.Decision!;
         Assert.False(decision.GenerationDiagnostics!.IsComplete);
         var execution = decision.SelectionExecution!;
-        Assert.True(execution.Diagnostics.SolverLossOccurred);
         Assert.Equal(CandidateSelectionSolveStatus.SafeFallback, execution.SolveResult.Status);
         Assert.All(decision.RequestActions, action => Assert.Equal(RequestDecisionOutcome.Deferred, action.Outcome));
         Assert.Same(state.Run, decision.ProposedState.Run);

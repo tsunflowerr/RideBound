@@ -57,6 +57,20 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.Equal("Missing field 'stopDistances' in commitment.", error.Message);
     }
 
+    [Theory]
+    [InlineData("finalConfirmationLocks", "dropStop")]
+    [InlineData("finalConfirmationLocks", "dropEta")]
+    [InlineData("ratchetLocks", "dropEta")]
+    public void C1_configuration_rejects_retired_drop_off_locks(string field, string lockName)
+    {
+        var configuration = JsonNode.Parse(ReadFixture("runner/ridebound-hard-vector.config.json"))!;
+        configuration["policies"]![0]![field] = new JsonArray(JsonValue.Create(lockName));
+
+        var error = Assert.Throws<InvalidDataException>(() => C1RunnerConfiguration.Decode(Bytes(configuration)));
+
+        Assert.Contains("Unknown promise lock", error.Message);
+    }
+
     private static (JsonObject Commitment, JsonObject Dispatch) SplitC1Configuration(byte[] combined)
     {
         var dispatch = JsonNode.Parse(combined)!.AsObject();

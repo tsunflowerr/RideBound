@@ -237,10 +237,7 @@ public sealed class CommitmentDecisionValidator
             publications.AsReadOnly());
     }
 
-    /// <summary>
-    /// A rider without a ledger history: no promise while the booking is a provisional offer,
-    /// then promise version 1 when the booking is confirmed. Returns null when the rider passes.
-    /// </summary>
+    /// <summary>Opens the first promise when the rider confirms the booking.</summary>
     private static CommitmentDecisionValidationResult? OpenInitialPromise(
         CommitmentValidationContext context,
         RideRequest request,
@@ -302,11 +299,7 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
-    /// <summary>
-    /// A rider with an open promise: the candidate must keep the phase locks, the deadline and
-    /// the budget, and a changed promise is appended to the ledger as a revision. Returns null
-    /// when the rider passes.
-    /// </summary>
+    /// <summary>Checks locks, deadline and budget before recording a revision.</summary>
     private CommitmentDecisionValidationResult? CheckRevision(
         CommitmentValidationContext context,
         RideRequest request,
@@ -512,10 +505,7 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
-    /// <param name="relocation">
-    /// The decision's one waiting-rider relocation when the boundary holds and the rider's
-    /// policy allows it; null when the decision moves nobody.
-    /// </param>
+    /// <param name="relocation">The allowed waiting-rider move, if any.</param>
     private static CommitmentValidationWitness? ValidateStateBoundary(
         CommitmentValidationContext context,
         out WaitingRiderRelocation? relocation)
@@ -583,9 +573,7 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
-    /// <summary>
-    /// A relocation is part of the boundary only when the rider's policy enables it.
-    /// </summary>
+    /// <summary>Checks whether the rider policy enables relocation.</summary>
     private static bool IsPermittedRelocation(
         CommitmentValidationContext context,
         WaitingRiderRelocation relocation) =>
@@ -593,10 +581,7 @@ public sealed class CommitmentDecisionValidator
         && context.Policies.TryGetPolicy(request.CommitmentPolicyId, out var policy)
         && policy.WaitingRiderRelocation;
 
-    /// <param name="relocation">
-    /// Set to the one non-pending request whose only change is a waiting rider's vehicle; a
-    /// second such change, or any other change, breaks the boundary.
-    /// </param>
+    /// <param name="relocation">Returns the sole allowed change to an existing request: a waiting rider moves vehicle.</param>
     private static bool RequestsMatchDecisionBoundary(
         RideBoundRun reduced,
         RideBoundRun candidate,

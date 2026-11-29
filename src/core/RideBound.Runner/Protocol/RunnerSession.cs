@@ -39,19 +39,7 @@ public sealed record RunnerSessionResult(
     ProtocolEnvelope? Response,
     bool ShouldTerminate = false)
 {
-    private readonly ProtocolEnvelope? _response = Response;
-
     public StreamedResponse? Streamed { get; private init; }
-
-    public ProtocolEnvelope? Response
-    {
-        get => _response ?? Streamed?.ToEnvelope();
-        init
-        {
-            _response = value;
-            Streamed = null;
-        }
-    }
 
     internal static RunnerSessionResult FromStreamed(StreamedResponse response) =>
         new((ProtocolEnvelope?)null) { Streamed = response };
@@ -126,8 +114,7 @@ public sealed partial class RunnerSession
             ?? candidateOptions
             ?? new CandidateGenerationOptions(
                 maximumCandidatesPerVehicle: 10_000,
-                maximumNewRequestsPerVehicle: 4,
-                exactSmallMode: false);
+                maximumNewRequestsPerVehicle: 4);
     }
 
     public RunnerSessionStatus Status { get; private set; } = RunnerSessionStatus.New;
@@ -268,10 +255,7 @@ public sealed partial class RunnerSession
             payloadResult.Value!,
             new InitializeRunValidationContext(
                 _hello,
-                _helloAcknowledgement,
-                envelope.RunId,
-                envelope.ScenarioId,
-                _identity));
+                _helloAcknowledgement));
 
         if (!validation.IsSuccess)
         {

@@ -69,7 +69,7 @@ public sealed class OnlineDecisionActionMapperTests
     {
         var result = new RollingCostPolicy().Decide(
             CreateReducedState(partySize),
-            CandidateGenerationOptions.ExactSmall);
+            new CandidateGenerationOptions(100_000, 2));
         Assert.True(result.IsSuccess, result.Witness?.Message);
         return result.Decision!;
     }

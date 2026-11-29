@@ -254,13 +254,13 @@ public sealed class ForwardSlackProfileTests
 
         var result = generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var set = Assert.Single(result.VehicleCandidates!);
         Assert.Single(set.Candidates, candidate => candidate.IsNoOp);
         Assert.Contains(set.PrunedCandidates, prune => prune.Code == "CAPACITY");
-        Assert.Equal(1, builder.BuildCount);
+        Assert.True(builder.BuildCount > 1);
     }
 
     [Fact]
@@ -275,7 +275,7 @@ public sealed class ForwardSlackProfileTests
         var builder = new CountingProfileBuilder();
         var cache = new ForwardSlackProfileCache(builder);
         var generator = new InsertionCandidateGenerator(slackCache: cache);
-        var options = new CandidateGenerationOptions(100, 1, exactSmallMode: true);
+        var options = new CandidateGenerationOptions(100, 1);
 
         var first = generator.Generate(state, options);
         var buildsAfterFirst = builder.BuildCount;
@@ -315,7 +315,7 @@ public sealed class ForwardSlackProfileTests
 
         var result = generator.Generate(
             state,
-            new CandidateGenerationOptions(100, 1, exactSmallMode: true));
+            new CandidateGenerationOptions(100, 1));
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var candidates = Assert.Single(result.VehicleCandidates!);

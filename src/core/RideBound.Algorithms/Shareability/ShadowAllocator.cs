@@ -7,19 +7,8 @@ using RideBound.Domain.Routes;
 
 namespace RideBound.Algorithms.Shareability;
 
-/// <summary>Per-cell inputs of Shadow Control (the emulator's makeCellCtx, frozen thresholds).</summary>
-/// <param name="Network">Full free-flow network.</param>
-/// <param name="Kappa">Scale F(window start) of the cell (ms per free-flow second / 1000).</param>
-/// <param name="Factors">Bin factors f_b of the cell profile (held after the last).</param>
-/// <param name="PriorOrigin">Preceding-hour Via counts per zone (zone-index order), origins.</param>
-/// <param name="PriorDestination">The same for destinations.</param>
-/// <param name="Phi">sampled / eligible of the cell.</param>
-/// <param name="Sampled">Sampled requests of the cell (prior fallback).</param>
-/// <param name="Alpha">Smoothing alpha of the zone rates.</param>
-/// <param name="Threshold">theta: a score at or below it makes the rider guaranteed.</param>
-/// <param name="NetworkNodes">Run node identifier -> network node index, for every node the run can name. The
-/// identifiers are the simulator adapter's opaque ones, not the network's own node numbers, so the map is part of
-/// the cell's input.</param>
+/// <summary>Per-cell inputs for Shadow Control. Scores at or below the threshold are guaranteed.</summary>
+/// <param name="NetworkNodes">Maps runner node IDs to free-flow network indices.</param>
 public sealed record ShadowAllocationInputs(
     ShareabilityNetwork Network,
     double Kappa,
@@ -37,13 +26,8 @@ public sealed record ShadowAllocationInputs(
     IReadOnlyDictionary<string, int> NetworkNodes);
 
 /// <summary>
-/// Shadow Control classes for the riders whose first promise was published in a
-/// decision, from the staged state of that decision (the comparison emulator's scoreNewPromises in engine.js):
-/// the score context is the assigned vehicle's start, current arc, load and capacity and its route
-/// with the projected service times T and headrooms h (pickup: 0 once promised, else latest - T;
-/// drop: max(0, pickup + max ride - T), capped for a co-rider promised earlier by its remaining
-/// allowance max(0, bSH - sum|c|)). Zone rates count every request revealed so far; their causal
-/// weights use completed intervals only, as the emulator's full-cell table does.
+/// Scores first promises using the assigned vehicle's projected route and remaining commitment allowances.
+/// Zone rates count all revealed requests and weight completed intervals.
 /// </summary>
 public sealed class ShadowAllocator
 {
@@ -58,10 +42,6 @@ public sealed class ShadowAllocator
         _projector = projector ?? new RouteScheduleProjector();
         _identity = Enumerable.Range(0, inputs.Network.NodeCount).ToArray();
     }
-
-    /// <summary>Last scores, for audit and tests (request id -> score).</summary>
-    public IReadOnlyDictionary<RequestId, ShareabilityScore> LastScores { get; private set; } =
-        new Dictionary<RequestId, ShareabilityScore>();
 
     public OnlineState Allocate(
         OnlineState state,
@@ -91,7 +71,6 @@ public sealed class ShadowAllocator
                 Oracle: false));
         var ledger = state.Commitments;
         var openedSet = opened.ToHashSet();
-        var scores = new Dictionary<RequestId, ShareabilityScore>();
 
         foreach (var requestId in opened.OrderBy(value => value.Value, StringComparer.Ordinal))
         {
@@ -178,11 +157,9 @@ public sealed class ShadowAllocator
                 pickupIndex,
                 dropIndex,
                 Dwell: 0));
-            scores[requestId] = score;
             ledger = ledger.WithShadowAllocation(requestId, ShadowAllocation.From(score.Score, _inputs.Threshold));
         }
 
-        LastScores = scores;
         return state with { Commitments = ledger };
     }
 

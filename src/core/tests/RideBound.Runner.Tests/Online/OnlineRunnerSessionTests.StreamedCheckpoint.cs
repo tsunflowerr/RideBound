@@ -34,8 +34,7 @@ public sealed partial class OnlineRunnerSessionTests
 
         var checkpointRequest = CreateCheckpointRequest();
         var result = session.Process(checkpointRequest);
-        Assert.IsType<StreamedResponse>(result.Streamed);
-        var envelope = Assert.IsType<ProtocolEnvelope>(result.Response);
+        var envelope = ReadStreamedEnvelope(result);
         var parsed = CheckpointPayloadCodec.Decode(envelope.Payload);
         Assert.True(parsed.IsSuccess, parsed.Error?.Message);
         var checkpoint = parsed.Value!;
@@ -57,6 +56,18 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.Equal(conventional, Encoding.UTF8.GetBytes(frames[^2]));
         Assert.Equal(5, output.WritesPerFrame.Count);
         Assert.True(output.WritesPerFrame[^1] > 8);
+    }
+
+    private static ProtocolEnvelope ReadStreamedEnvelope(RunnerSessionResult result)
+    {
+        var streamed = Assert.IsType<StreamedResponse>(result.Streamed);
+        using var bytes = new MemoryStream();
+        var write = streamed.WriteToAsync(bytes, CancellationToken.None);
+        Assert.True(write.IsCompletedSuccessfully);
+
+        var decoded = ProtocolEnvelopeCodec.Decode(bytes.ToArray());
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        return decoded.Envelope!;
     }
 
     private static byte[] CreateCheckpointBootstrap()

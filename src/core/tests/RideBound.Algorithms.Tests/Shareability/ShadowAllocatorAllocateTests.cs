@@ -12,11 +12,7 @@ using RideBound.Domain.Vehicles;
 namespace RideBound.Algorithms.Tests.Shareability;
 
 /// <summary>
-/// Direct test of <see cref="ShadowAllocator.Allocate"/> (the Runner calls it after every
-/// decision that opens first promises). Tiny 4-node network and cell inputs of the final-config goldens. Vehicle
-/// v-1 serves r-1 (promised earlier, n-1 -> n-3) and r-2 (first promise in this decision, n-1 -> n-2) on the route
-/// p1, p2, d2, d1. The test rebuilds the score context from the documented rules and scores it with
-/// <see cref="ShareabilityScorer"/> itself; the score values are the ones recorded at commit ebca912.
+/// Verifies the committed score on a four-node route against an independently built context and the ebca912 goldens.
 /// </summary>
 public sealed class ShadowAllocatorAllocateTests
 {
@@ -37,7 +33,6 @@ public sealed class ShadowAllocatorAllocateTests
         var result = allocator.Allocate(state, [], new SimTime(Now));
 
         Assert.Same(state, result);
-        Assert.Empty(allocator.LastScores);
     }
 
     [Theory]
@@ -57,9 +52,6 @@ public sealed class ShadowAllocatorAllocateTests
 
         var expected = new ShareabilityScorer(inputs.Network, Cell(inputs, state))
             .Score(Context(state, firstPromise, coRiderClass, onEdge));
-        var score = Assert.Single(allocator.LastScores);
-        Assert.Equal(Opened, score.Key);
-        Assert.Equal(expected, score.Value);
         Assert.Equal(ShadowAllocation.From(expected.Score, 0.01), result.Commitments.ShadowAllocationOf(Opened));
         Assert.Equal(coRiderClass, result.Commitments.ShadowAllocationOf(First)!.Class);
         Assert.Equal(2, result.Commitments.ShadowAllocations.Count);

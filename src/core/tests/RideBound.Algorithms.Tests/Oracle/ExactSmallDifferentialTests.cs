@@ -12,8 +12,7 @@ namespace RideBound.Algorithms.Tests.Oracle;
 
 public sealed class ExactSmallDifferentialTests
 {
-    private static readonly CandidateGenerationOptions ExactOptions =
-        CandidateGenerationOptions.ExactSmall;
+    private static readonly CandidateGenerationOptions SmallStateOptions = new(100_000, 2);
 
     [Theory]
     [MemberData(nameof(PublishedSeeds))]
@@ -22,27 +21,9 @@ public sealed class ExactSmallDifferentialTests
     {
         var state = CreateGeneratedState(seed);
         var generator = new InsertionCandidateGenerator();
-        var generated = generator.Generate(state, ExactOptions);
-        Assert.True(
-            generated.IsSuccess,
-            $"seed={seed}; generator={generated.Witness}");
-        var bounded = generator.Generate(
-            state,
-            new CandidateGenerationOptions(100_000, 2, maximumExplorationWorkUnits: 100_000));
-        Assert.True(bounded.IsSuccess, $"seed={seed}; bounded search={bounded.Witness}");
-        Assert.True(bounded.Diagnostics!.IsComplete);
-        var boundedByVehicle = bounded.VehicleCandidates!.ToDictionary(set => set.VehicleId);
-
-        foreach (var exactSet in generated.VehicleCandidates!)
-        {
-            var boundedSet = boundedByVehicle[exactSet.VehicleId];
-            Assert.Equal(
-                exactSet.Candidates.Select(CandidateSummary),
-                boundedSet.Candidates.Select(CandidateSummary));
-            Assert.Equal(
-                exactSet.PrunedCandidates.Select(prune => (prune.CandidateId, prune.Code)),
-                boundedSet.PrunedCandidates.Select(prune => (prune.CandidateId, prune.Code)));
-        }
+        var generated = generator.Generate(state, SmallStateOptions);
+        Assert.True(generated.IsSuccess, $"seed={seed}; generator={generated.Witness}");
+        Assert.True(generated.Diagnostics!.IsComplete, $"seed={seed}; a search limit truncated the oracle fixture.");
 
         var oracle = ExactSmallOracle.Generate(state);
         var productionIds =
@@ -79,7 +60,7 @@ public sealed class ExactSmallDifferentialTests
 
         var oracleSelection = ExactSmallOracle.Select(oracle, productionIds);
         var productionDecision =
-            new RollingCostPolicy().Decide(state, ExactOptions);
+            new RollingCostPolicy().Decide(state, SmallStateOptions);
 
         Assert.True(
             productionDecision.IsSuccess,
@@ -242,9 +223,6 @@ public sealed class ExactSmallDifferentialTests
 
         return arcs;
     }
-
-    private static (string Id, long Cost, long? Slack) CandidateSummary(InsertionCandidate candidate) =>
-        (candidate.CandidateId, candidate.Schedule.OperationalCost, candidate.CertifiedForwardSlackMilliseconds);
 
     private static string SemanticKey(InsertionCandidate candidate) =>
         string.Join(

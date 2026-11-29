@@ -130,7 +130,6 @@ public sealed record CandidateGenerationOptions
     public CandidateGenerationOptions(
         int maximumCandidatesPerVehicle,
         int maximumNewRequestsPerVehicle,
-        bool exactSmallMode = false,
         long maximumExplorationWorkUnits = 100_000,
         WaitingRiderRelocationGenerationOptions? waitingRiderRelocation = null)
     {
@@ -153,17 +152,9 @@ public sealed record CandidateGenerationOptions
                 nameof(maximumExplorationWorkUnits));
         }
 
-        if (exactSmallMode && waitingRiderRelocation is not null)
-        {
-            throw new ArgumentException(
-                "Waiting-rider relocation requires bounded mode.",
-                nameof(waitingRiderRelocation));
-        }
-
         MaximumCandidatesPerVehicle = maximumCandidatesPerVehicle;
         MaximumNewRequestsPerVehicle = maximumNewRequestsPerVehicle;
         MaximumExplorationWorkUnits = maximumExplorationWorkUnits;
-        ExactSmallMode = exactSmallMode;
         WaitingRiderRelocation = waitingRiderRelocation;
     }
 
@@ -173,15 +164,8 @@ public sealed record CandidateGenerationOptions
 
     public long MaximumExplorationWorkUnits { get; }
 
-    public bool ExactSmallMode { get; }
-
     public WaitingRiderRelocationGenerationOptions? WaitingRiderRelocation { get; }
 
-    public static CandidateGenerationOptions ExactSmall { get; } =
-        new(
-            maximumCandidatesPerVehicle: 100_000,
-            maximumNewRequestsPerVehicle: 2,
-            exactSmallMode: true);
 }
 
 /// <summary>
@@ -211,8 +195,4 @@ public static class CandidateGenerationFailureCodes
     public const string PlanVersionOverflow = "PLAN_VERSION_OVERFLOW";
     public const string ScheduleEvaluationFailed = "SCHEDULE_EVALUATION_FAILED";
     public const string SlackProfileFailed = "SLACK_PROFILE_FAILED";
-    public const string ExactSmallRequestBoundExceeded =
-        "EXACT_SMALL_REQUEST_BOUND_EXCEEDED";
-    public const string ExactSmallCandidateCapExceeded =
-        "EXACT_SMALL_CANDIDATE_CAP_EXCEEDED";
 }

@@ -12,11 +12,7 @@ public sealed class EventReducer
 {
     private readonly bool _recordLatePickups;
 
-    /// <param name="recordLatePickups">
-    /// ADR-076 (exploratory, off by default). When true, a passenger observed boarding
-    /// after the latest pickup is accepted and recorded as an <see cref="ObservedLatePickup"/>
-    /// instead of failing the batch; the accepted window is unchanged.
-    /// </param>
+    /// <param name="recordLatePickups">Record late boardings against the original pickup window when enabled.</param>
     public EventReducer(bool recordLatePickups = false)
     {
         _recordLatePickups = recordLatePickups;
@@ -252,8 +248,7 @@ public sealed class EventReducer
             return EventApplyResult.Fail(runResult.Failure!);
         }
 
-        // The boarding already succeeded, so the rider was waiting; its accepted window
-        // before the event is the contract the lateness is measured against.
+        // Measure against the accepted pickup window before boarding.
         if (recordLatePickups
             && onlineEvent is PassengerBoarded late
             && run.Requests.TryGetValue(late.RequestId, out var waiting)

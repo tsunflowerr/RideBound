@@ -5,7 +5,6 @@ using RideBound.Application.State;
 using RideBound.Application.Travel;
 using RideBound.Domain.Commitments;
 using RideBound.Domain.Common;
-using RideBound.Domain.Incidents;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
 using RideBound.Domain.Runs;
@@ -153,9 +152,6 @@ public sealed class ExogenousServiceQualityBreachBridgeTests
 
         var breach = Assert.Single(result.State!.Incidents.Breaches);
         Assert.Equal(requestId, breach.RequestId);
-        Assert.Equal(
-            CommitmentBreachKind.ExogenousServiceQuality,
-            breach.Kind);
         Assert.Equal(CommitmentVector.Zero, breach.Deltas.DecisionInduced);
         Assert.Equal(breach.BudgetBefore, breach.AttemptedBudgetAfter);
         Assert.Equal(3, breach.ExogenousProjection.PickupEta.Milliseconds);

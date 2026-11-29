@@ -42,7 +42,7 @@ public static class OnlineStateCanonicalizer
             WriteCommitmentLedger(builder, state.Commitments, cache);
         }
 
-        if (state.Incidents.Incidents.Count != 0 || state.Incidents.Breaches.Count != 0
+        if (state.Incidents.Breaches.Count != 0
             || state.Incidents.LatePickups.Count != 0)
         {
             root.Member("incidentLedger"u8);
@@ -197,9 +197,8 @@ public static class OnlineStateCanonicalizer
         var item = new CanonicalObject(builder.Glue);
         item.Member("breaches"u8);
         WriteEntityArray(builder, ledger.Breaches, WriteBreach, cache);
-        item.Member("incidents"u8);
-        WriteEntityArray(builder, ledger.Incidents.Values.OrderBy(
-            incident => incident.Id.Value, StringComparer.Ordinal), WriteIncident, cache);
+        // Keep the empty array in canonical v1 frames.
+        item.Member("incidents"u8).Raw("[]"u8);
 
         if (ledger.LatePickups.Count != 0)
         {
@@ -302,24 +301,6 @@ public static class OnlineStateCanonicalizer
         writer.WriteEndObject();
     }
 
-    private static void WriteIncident(Utf8JsonWriter writer, OperationalIncident incident)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("incidentId", incident.Id.Value);
-        writer.WriteString("reasonCode", incident.ReasonCode);
-        WriteRequestSet(writer, "affectedRequestIds", incident.AffectedRequestIds);
-        WriteIdentifiers(writer, "affectedVehicleIds", incident.AffectedVehicleIds.Select(value => value.Value));
-        writer.WriteNumber("openedEventSeq", incident.OpenedEventSequence);
-        writer.WriteNumber("openedAtMs", incident.OpenedAt.Milliseconds);
-        if (incident.ResolvedEventSequence is long resolved)
-        {
-            writer.WriteNumber("resolvedEventSeq", resolved);
-            writer.WriteNumber("resolvedAtMs", incident.ResolvedAt!.Value.Milliseconds);
-        }
-
-        writer.WriteEndObject();
-    }
-
     private static void WriteLatePickup(Utf8JsonWriter writer, ObservedLatePickup late)
     {
         writer.WriteStartObject();
@@ -358,31 +339,21 @@ public static class OnlineStateCanonicalizer
         writer.WriteString("breachId", breach.BreachId);
         writer.WriteString("requestId", breach.RequestId.Value);
         writer.WriteBoolean("normalOperation", breach.NormalOperation);
-        switch (breach.Kind)
+        writer.WriteString("kind", "exogenousServiceQuality");
+        writer.WritePropertyName("serviceQualityWitnesses");
+        writer.WriteStartArray();
+        foreach (var witness in breach.ServiceQualityWitnesses)
         {
-            case CommitmentBreachKind.OperationalIncident:
-                writer.WriteString("incidentId", breach.IncidentId!.Value.Value);
-                break;
-            case CommitmentBreachKind.ExogenousServiceQuality:
-                writer.WriteString("kind", "exogenousServiceQuality");
-                writer.WritePropertyName("serviceQualityWitnesses");
-                writer.WriteStartArray();
-                foreach (var witness in breach.ServiceQualityWitnesses)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("requestId", witness.RequestId.Value);
-                    writer.WriteString("code", witness.Code);
-                    writer.WriteString("dimension", witness.Dimension);
-                    writer.WriteNumber("contractualMilliseconds", witness.ContractualMilliseconds);
-                    writer.WriteNumber("exogenousMilliseconds", witness.ExogenousMilliseconds);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-                break;
-            default:
-                throw new InvalidOperationException("Unknown commitment breach kind.");
+            writer.WriteStartObject();
+            writer.WriteString("requestId", witness.RequestId.Value);
+            writer.WriteString("code", witness.Code);
+            writer.WriteString("dimension", witness.Dimension);
+            writer.WriteNumber("contractualMilliseconds", witness.ContractualMilliseconds);
+            writer.WriteNumber("exogenousMilliseconds", witness.ExogenousMilliseconds);
+            writer.WriteEndObject();
         }
+
+        writer.WriteEndArray();
 
         WritePublishedPromise(writer, "previousPromise", breach.PreviousPromise);
         writer.WritePropertyName("exogenousProjection");

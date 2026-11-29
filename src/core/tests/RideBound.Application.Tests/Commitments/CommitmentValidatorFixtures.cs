@@ -12,16 +12,12 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Application.Tests.Commitments;
 
-/// <summary>
-/// Shared commitment-validator fixture. One accepted request whose drop stop is
-/// pushed ten milliseconds later by the candidate, so the drop-ETA dimension is
-/// the only one that can consume budget.
-/// </summary>
+/// <summary>Builds a single-rider case that changes only drop-off ETA.</summary>
 internal static class CommitmentValidatorFixtures
 {
-    internal static Fixture WithHardLimit(long? hardLimit)
+    internal static Fixture WithHardLimit(long? hardLimit, RideRequest? initialRequest = null)
     {
-        var request = ApplicationTestData.Request();
+        var request = initialRequest ?? ApplicationTestData.Request();
         var route = RoutePlan.Create(
             new PlanVersion(0),
             0,

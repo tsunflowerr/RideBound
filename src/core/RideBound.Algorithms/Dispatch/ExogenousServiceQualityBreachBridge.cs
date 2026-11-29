@@ -27,12 +27,7 @@ public sealed record ExogenousServiceQualityBreachBridgeResult(
         new(null, error);
 }
 
-/// <summary>
-/// Persists candidate-generation observations that describe an already-broken
-/// service deadline on the unchanged route. The bridge deliberately projects
-/// the reduced (pre-decision) state again, uses that projection for both the
-/// exogenous and safety sides, and leaves the rider's decision budget untouched.
-/// </summary>
+/// <summary>Records service overruns on the kept route without charging the rider budget.</summary>
 public sealed class ExogenousServiceQualityBreachBridge
 {
     private readonly RouteScheduleProjector _scheduleProjector;
@@ -78,9 +73,7 @@ public sealed class ExogenousServiceQualityBreachBridge
             var vehicleId = group.Key.VehicleId;
             var requestId = group.Key.RequestId;
 
-            // A provisional booking has no published promise yet and therefore
-            // cannot have a commitment breach, even though generation may still
-            // report a contractual service-quality overrun for its active route.
+            // Only published promises can incur a commitment breach.
             if (!reducedState.Commitments.Histories.TryGetValue(
                     requestId,
                     out var history))

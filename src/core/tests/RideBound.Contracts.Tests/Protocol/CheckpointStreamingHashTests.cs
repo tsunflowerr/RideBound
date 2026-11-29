@@ -1,13 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
 
 namespace RideBound.Contracts.Tests.Protocol;
 
-/// <summary>
-/// The streamed checkpoint hash and the shell split must reproduce the envelope path
-/// exactly, for any split of the canonical state into parts.
-/// </summary>
+/// <summary>Checks that streamed checkpoint bytes match the canonical envelope.</summary>
 public sealed class CheckpointStreamingHashTests
 {
     [Theory]
@@ -73,6 +71,40 @@ public sealed class CheckpointStreamingHashTests
             """{"nested":{"onlineState":{}},"onlineState":{}}"""u8.ToArray()));
         Assert.Throws<ArgumentException>(() => CheckpointPayloadCodec.SplitAtEmptyOnlineState(
             """{"prefix\"onlineState":{}}"""u8.ToArray()));
+    }
+
+    [Fact]
+    public void Checkpoint_hash_detects_mutation_of_the_decoded_state()
+    {
+        using var state = JsonDocument.Parse("""{"appliedEpoch":3,"incidentLedger":{}}""");
+        var content = Content(state.RootElement);
+        var hash = CheckpointPayloadCodec.CalculateHash(content);
+        var encoded = CheckpointPayloadCodec.Encode(new CheckpointPayload("1.0.0", hash, content));
+        using var document = JsonDocument.Parse(encoded);
+
+        var decoded = CheckpointPayloadCodec.Decode(document.RootElement);
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        Assert.Equal(hash, decoded.Value!.CheckpointHash);
+
+        var tampered = JsonNode.Parse(encoded)!;
+        tampered["content"]!["nextEventSeq"] = content.NextEventSequence + 1;
+        var rejected = CheckpointPayloadCodec.Decode(JsonSerializer.SerializeToElement(tampered));
+        Assert.Equal("$.payload.checkpointHash", rejected.Error?.Field);
+    }
+
+    [Fact]
+    public void Checkpoint_decoder_rejects_an_unknown_version()
+    {
+        using var state = JsonDocument.Parse("{}");
+        var content = Content(state.RootElement);
+        var hash = CheckpointPayloadCodec.CalculateHash(content);
+        var encoded = CheckpointPayloadCodec.Encode(new CheckpointPayload("1.0.0", hash, content));
+        var changed = JsonNode.Parse(encoded)!;
+        changed["checkpointVersion"] = "2.0.0";
+
+        var rejected = CheckpointPayloadCodec.Decode(JsonSerializer.SerializeToElement(changed));
+
+        Assert.Equal("$.payload.checkpointVersion", rejected.Error?.Field);
     }
 
     private static CheckpointContent Content(JsonElement onlineState) =>

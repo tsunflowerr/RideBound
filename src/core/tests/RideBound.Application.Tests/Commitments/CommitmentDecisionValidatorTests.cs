@@ -97,7 +97,7 @@ public sealed class CommitmentDecisionValidatorTests
         var fixture = CommitmentValidatorFixtures.WithHardLimit(10);
         var candidateRun = fixture.Context.CandidateState.Run;
         var current = candidateRun.Requests[ApplicationTestData.RequestId];
-        var mutated = RideRequest.Rehydrate(
+        var mutated = RideRequest.CreatePending(
             current.Id,
             current.ArrivalTime,
             current.OriginNodeId,
@@ -107,18 +107,8 @@ public sealed class CommitmentDecisionValidatorTests
             current.MaxRideTime,
             current.PartySize,
             "silently-changed-service-class",
-            current.CommitmentPolicyId,
-            current.Lifecycle,
-            current.AssignedVehicleId,
-            current.ActualPickupTime).Value!;
-        var mutatedRun = RideBoundRun.Rehydrate(
-            candidateRun.Id,
-            candidateRun.ScenarioId,
-            candidateRun.AppliedEpoch,
-            candidateRun.SimulationTime,
-            candidateRun.Requests.Values.Select(
-                value => value.Id == mutated.Id ? mutated : value),
-            candidateRun.Vehicles.Values).Value!;
+            current.CommitmentPolicyId).Value!;
+        var mutatedRun = CommitmentValidatorFixtures.WithHardLimit(10, mutated).Context.CandidateState.Run;
 
         var result = new CommitmentDecisionValidator().Validate(
             fixture.Context with

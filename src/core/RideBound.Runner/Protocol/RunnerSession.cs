@@ -682,7 +682,7 @@ public sealed partial class RunnerSession
         if (_c1Configuration is { } configuration)
         {
             var context = new CommitmentMechanismContext(
-                before, reduced, configuration, configuration, _manifestHash.Value, sourceEventSequence);
+                before, reduced, configuration, _manifestHash.Value, sourceEventSequence);
             var result = _commitmentDispatch!.Run(context, _candidateOptions, configuration.Solver);
             return (result.Decision, result.StateToStage, result.Publications, result.Witness);
         }

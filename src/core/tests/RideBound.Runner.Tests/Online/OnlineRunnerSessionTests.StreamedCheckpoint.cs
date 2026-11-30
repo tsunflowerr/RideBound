@@ -39,7 +39,11 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.True(parsed.IsSuccess, parsed.Error?.Message);
         var checkpoint = parsed.Value!;
         var state = checkpoint.Content.OnlineState;
-        Assert.Single(state.GetProperty("commitmentLedger").EnumerateArray());
+        var history = Assert.Single(state.GetProperty("commitmentLedger").EnumerateArray());
+        var entry = Assert.Single(history.GetProperty("entries").EnumerateArray());
+        Assert.Equal(
+            ["dropEtaTotalMs", "dropStopSwitchCount", "pickupEtaTotalMs", "pickupStopSwitchCount", "vehicleSwitchCount"],
+            entry.GetProperty("budgetAfter").EnumerateObject().Select(value => value.Name));
         Assert.Equal(263, state.GetProperty("travelTimes").GetProperty("arcs").GetArrayLength());
 
         // The conventional path serializes the complete decoded state in one envelope.

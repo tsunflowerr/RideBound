@@ -15,7 +15,7 @@ using static RideBound.Runner.Configuration.RollingCostSolverConfiguration;
 
 namespace RideBound.Runner.Configuration;
 
-public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDistanceLookup
+public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
 {
     public const string PolicyId = "ridebound-hard-vector";
 
@@ -25,7 +25,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         ["lateBoarding", "shadowAllocation", "planningForecast", "auditHash"];
 
     private readonly CommitmentPolicyCatalog _policies;
-    private readonly Dictionary<(NodeId From, NodeId To), long> _distances;
 
     private C1RunnerConfiguration(
         Sha256Hex contentHash,
@@ -33,7 +32,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         CandidateGenerationOptions generation,
         SolverBackedRidePoolingPolicyOptions solver,
         CommitmentPolicy[] policies,
-        Dictionary<(NodeId From, NodeId To), long> distances,
         bool recordLatePickups,
         ShadowAllocationInputs? shadowAllocation,
         TravelTimeForecast? planningForecast)
@@ -46,7 +44,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         ShadowAllocation = shadowAllocation;
         PlanningForecast = planningForecast;
         _policies = new CommitmentPolicyCatalog(policies);
-        _distances = distances;
     }
 
     public Sha256Hex ContentHash { get; }
@@ -67,7 +64,7 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         var canonical = CanonicalJson.Canonicalize(utf8Json);
         using var document = JsonDocument.Parse(canonical);
         var root = document.RootElement;
-        RequireObject(root, "$", [.. DispatchFields, "policies", "stopDistances"], DispatchOptions);
+        RequireObject(root, "$", [.. DispatchFields, "policies"], DispatchOptions);
         return Read(root, root, ConfigurationHash(canonical));
     }
 
@@ -79,7 +76,7 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         var canonicalDispatch = CanonicalJson.Canonicalize(dispatchJson);
         using var commitment = JsonDocument.Parse(canonicalCommitment);
         using var dispatch = JsonDocument.Parse(canonicalDispatch);
-        RequireFields(commitment.RootElement, "commitment", "configurationVersion", "policies", "stopDistances");
+        RequireFields(commitment.RootElement, "commitment", "configurationVersion", "policies");
         RequireObject(dispatch.RootElement, "dispatch", DispatchFields, DispatchOptions);
         if (Text(commitment.RootElement, "configurationVersion") != "1.0.0")
         {
@@ -131,19 +128,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
                 "Candidate relocation and at least one relocation-enabled rider policy must be configured together.");
         }
 
-        var distances = new Dictionary<(NodeId From, NodeId To), long>();
-        foreach (var item in Array(commitment, "stopDistances"))
-        {
-            RequireFields(item, "stopDistances[]", "fromNodeId", "toNodeId", "distanceMm");
-            var from = new NodeId(Text(item, "fromNodeId"));
-            var to = new NodeId(Text(item, "toNodeId"));
-            var distance = Integer(item, "distanceMm", 0, DomainLimits.MaxCanonicalInteger);
-            if (from == to || !distances.TryAdd((from, to), distance))
-            {
-                throw new InvalidDataException("Stop-distance arcs must be unique and join different nodes.");
-            }
-        }
-
         var recordLatePickups = root.TryGetProperty("lateBoarding", out _)
             ? Text(root, "lateBoarding") switch
             {
@@ -164,23 +148,12 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
         var solver = new SolverBackedRidePoolingPolicyOptions(
             ReadExecutionBudget(root.GetProperty("solverExecution")));
         return new C1RunnerConfiguration(
-            contentHash, policyVersion, generation, solver, policies, distances,
+            contentHash, policyVersion, generation, solver, policies,
             recordLatePickups, shadow, forecast);
     }
 
     public bool TryGetPolicy(string policyId, out CommitmentPolicy policy) =>
         _policies.TryGetPolicy(policyId, out policy);
-
-    public bool TryGetDistanceMillimeters(NodeId from, NodeId to, out long distance)
-    {
-        if (from == to)
-        {
-            distance = 0;
-            return true;
-        }
-
-        return _distances.TryGetValue((from, to), out distance);
-    }
 
     private static TravelTimeForecast ReadPlanningForecast(JsonElement element)
     {
@@ -207,16 +180,11 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider, IStopDist
     private static CommitmentPolicy ReadPolicy(JsonElement element)
     {
         RequireObject(element, "policy",
-            ["policyId", "limits", "materialRevisionRule"], "finalConfirmationLocks", "ratchetLocks",
+            ["policyId", "limits"], "finalConfirmationLocks", "ratchetLocks",
             "waitingRiderRelocation", "dropEtaBudgetSlackPermille", "dropEtaDeadlineSlackPermille", "dropEtaShadowAllocation");
-        var revision = element.GetProperty("materialRevisionRule");
-        RequireObject(revision, "materialRevisionRule", [], "rawEtaThresholdMs", "displayBucketWidthMs");
         return new CommitmentPolicy(
             Text(element, "policyId"),
             Array(element, "limits").Select(ReadLimit),
-            new MaterialRevisionRule(
-                OptionalPositiveInteger(revision, "rawEtaThresholdMs"),
-                OptionalPositiveInteger(revision, "displayBucketWidthMs")),
             finalConfirmationLocks: ReadLocks(element, "finalConfirmationLocks"),
             ratchetLocks: ReadLocks(element, "ratchetLocks"),
             dropEtaBudgetSlackPermille: (int?)OptionalPositiveInteger(element, "dropEtaBudgetSlackPermille", 1000),

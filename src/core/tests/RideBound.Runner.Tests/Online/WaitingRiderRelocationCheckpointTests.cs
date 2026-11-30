@@ -9,7 +9,6 @@ using RideBound.Domain.Common;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
 using RideBound.Domain.Runs;
-using RideBound.Domain.Validation;
 using RideBound.Domain.Vehicles;
 using RideBound.Runner.Online;
 
@@ -83,7 +82,6 @@ public sealed class WaitingRiderRelocationCheckpointTests
             "uniform-v1",
             CommitmentDimensionVocabulary.Ordered.Select(
                 dimension => new CommitmentDimensionLimit(dimension, null, CommitmentPhase.AllActive)),
-            new MaterialRevisionRule(1_000, null),
             finalConfirmationLocks: PromiseLock.PickupStop | PromiseLock.PickupEta,
             ratchetLocks: PromiseLock.PickupEta,
             waitingRiderRelocation: true);
@@ -94,22 +92,10 @@ public sealed class WaitingRiderRelocationCheckpointTests
                 reduced,
                 reduced with { Run = candidate },
                 new CommitmentPolicyCatalog([policy]),
-                NoDistances.Instance,
                 "checkpoint-scope",
                 2));
 
         Assert.True(validated.IsValid, string.Join("; ", validated.Witnesses.Select(value => value.Message)));
         return validated.ValidatedState!;
-    }
-
-    private sealed class NoDistances : IStopDistanceLookup
-    {
-        public static NoDistances Instance { get; } = new();
-
-        public bool TryGetDistanceMillimeters(NodeId fromNodeId, NodeId toNodeId, out long distanceMillimeters)
-        {
-            distanceMillimeters = 0;
-            return false;
-        }
     }
 }

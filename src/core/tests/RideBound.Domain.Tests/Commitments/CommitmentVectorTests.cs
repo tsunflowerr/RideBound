@@ -11,16 +11,6 @@ public sealed class CommitmentVectorTests
     public void Vector_rejects_values_outside_canonical_range(long value)
     {
         Assert.Throws<ArgumentOutOfRangeException>(
-            () => new CommitmentVector(
-                value,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0));
+            () => new CommitmentVector(value, 0, 0, 0, 0));
     }
 }

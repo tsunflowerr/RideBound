@@ -24,18 +24,10 @@
       "limits": [
         {"dimension": "pickup_eta_total_ms", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
         {"dimension": "drop_eta_total_ms", "applicablePhases": ["accepted", "waitingPickup", "onboard"], "hardLimit": 600},
-        {"dimension": "material_eta_revision_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
         {"dimension": "vehicle_switch_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
-        {"dimension": "pickup_stop_relocation_mm", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
         {"dimension": "pickup_stop_switch_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
-        {"dimension": "drop_stop_relocation_mm", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
-        {"dimension": "drop_stop_switch_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
-        {"dimension": "incumbent_order_inversion_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]},
-        {"dimension": "pre_pickup_inserted_stop_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]}
+        {"dimension": "drop_stop_switch_count", "applicablePhases": ["accepted", "waitingPickup", "onboard"]}
       ],
-      "materialRevisionRule": {
-        "rawEtaThresholdMs": 1000
-      },
       "finalConfirmationLocks": [
         "pickupStop",
         "pickupEta"
@@ -45,6 +37,5 @@
       ],
       "waitingRiderRelocation": true
     }
-  ],
-  "stopDistances": []
+  ]
 }

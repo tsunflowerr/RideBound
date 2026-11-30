@@ -53,7 +53,6 @@ public sealed class DispatchStep
                 state,
                 diagnostics,
                 context.Policies,
-                context.StopDistances,
                 context.SourceEventSequence);
             if (!bridged.IsSuccess)
             {

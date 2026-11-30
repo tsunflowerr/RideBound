@@ -211,7 +211,7 @@ public sealed class EventDecisionMessageTests
 
     private static JsonElement CreateAction(DecisionType decisionType)
     {
-        var zeroBudget = new CommitmentVectorContract(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        var zeroBudget = new CommitmentVectorContract(0, 0, 0, 0, 0);
         return decisionType switch
         {
             DecisionType.RequestAccepted => OnlineDecisionActionCodec.Encode(

@@ -22,6 +22,10 @@ internal sealed class CanonicalBuffer
 
     public byte[] Array => _buffer;
 
+    public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _length);
+
+    public void Boolean(bool value) => Raw(value ? "true"u8 : "false"u8);
+
     public void Raw(ReadOnlySpan<byte> value)
     {
         Ensure(value.Length);

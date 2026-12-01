@@ -1,21 +1,20 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
-using System.Text.Json;
 using RideBound.Application.State;
 using RideBound.Application.Travel;
-using RideBound.Contracts.Protocol;
-using RideBound.Contracts.Serialization;
 using RideBound.Domain.Commitments;
 using RideBound.Domain.Common;
 using RideBound.Domain.Incidents;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
+using RideBound.Domain.Validation;
 using RideBound.Domain.Vehicles;
 using RideBound.Runner.StateAudit;
+using Sha256Hex = RideBound.Contracts.Protocol.Sha256Hex;
 
 namespace RideBound.Runner.Online;
 
+/// <summary>Writes the online state in canonical JSON for B1 hashing and checkpoints.</summary>
 public static class OnlineStateCanonicalizer
 {
     private static readonly byte[] DomainPrefix =
@@ -57,7 +56,7 @@ public static class OnlineStateCanonicalizer
         if (state.Commitments.ShadowAllocations.Count != 0)
         {
             root.Member("shadowAllocations"u8);
-            WriteCanonicalArray(builder, state.Commitments.ShadowAllocations.OrderBy(
+            WriteChunkedArray(builder, state.Commitments.ShadowAllocations.OrderBy(
                 pair => pair.Key.Value, StringComparer.Ordinal), WriteShadowAllocation);
         }
 
@@ -99,65 +98,72 @@ public static class OnlineStateCanonicalizer
         return result!;
     }
 
-    // Splice each canonical chunk without its outer brackets.
-    private static void WriteCanonicalArray<T>(
-        CanonicalSegmentBuilder builder,
-        IEnumerable<T> values,
-        Action<Utf8JsonWriter, T> write)
+    private static void WriteArray<T>(
+        CanonicalBuffer buffer, IEnumerable<T> values, Action<CanonicalBuffer, T> write)
+    {
+        buffer.Byte((byte)'[');
+        var first = true;
+        foreach (var value in values)
+        {
+            WriteSeparator(buffer, ref first);
+            write(buffer, value);
+        }
+
+        buffer.Byte((byte)']');
+    }
+
+    // Keep large arrays in bounded fragments without serializing and parsing them again.
+    private static void WriteChunkedArray<T>(
+        CanonicalSegmentBuilder builder, IEnumerable<T> values, Action<CanonicalBuffer, T> write)
     {
         builder.Glue.Byte((byte)'[');
-        var buffer = new ArrayBufferWriter<byte>();
-        using var writer = new Utf8JsonWriter(buffer);
-        var first = true;
+        var firstChunk = true;
         foreach (var chunk in values.Chunk(ArrayChunkSize))
         {
-            if (!first)
-            {
-                builder.Glue.Byte((byte)',');
-            }
-
-            first = false;
-            writer.WriteStartArray();
+            WriteSeparator(builder.Glue, ref firstChunk);
+            var buffer = new CanonicalBuffer();
+            var firstValue = true;
             foreach (var value in chunk)
             {
-                write(writer, value);
+                WriteSeparator(buffer, ref firstValue);
+                write(buffer, value);
             }
 
-            writer.WriteEndArray();
-            writer.Flush();
-            var canonical = CanonicalJson.Canonicalize(buffer.WrittenSpan);
-            builder.Fragment(canonical.AsMemory(1, canonical.Length - 2));
-            buffer.ResetWrittenCount();
-            writer.Reset(buffer);
+            builder.Fragment(buffer.WrittenMemory.ToArray());
         }
 
         builder.Glue.Byte((byte)']');
     }
 
+    private static void WriteSeparator(CanonicalBuffer buffer, ref bool first)
+    {
+        if (!first)
+        {
+            buffer.Byte((byte)',');
+        }
+
+        first = false;
+    }
+
     private static void WriteEntityArray<T>(
         CanonicalSegmentBuilder builder,
         IEnumerable<T> values,
-        Action<Utf8JsonWriter, T> write,
+        Action<CanonicalBuffer, T> write,
         OnlineStateCanonicalCache? cache)
         where T : class
     {
+        var glue = builder.Glue;
         if (cache is null)
         {
-            WriteCanonicalArray(builder, values, write);
+            WriteArray(glue, values, write);
             return;
         }
 
-        var glue = builder.Glue;
         glue.Byte((byte)'[');
         var first = true;
         foreach (var value in values)
         {
-            if (!first)
-            {
-                glue.Byte((byte)',');
-            }
-
-            first = false;
+            WriteSeparator(glue, ref first);
             builder.Fragment(cache.Entity(value, write));
         }
 
@@ -173,12 +179,7 @@ public static class OnlineStateCanonicalizer
         foreach (var history in ledger.Histories.Values.OrderBy(
                      value => value.RequestId.Value, StringComparer.Ordinal))
         {
-            if (!first)
-            {
-                glue.Byte((byte)',');
-            }
-
-            first = false;
+            WriteSeparator(glue, ref first);
             var item = new CanonicalObject(glue);
             item.Member("entries"u8);
             WriteEntityArray(builder, history.Entries, WriteLedgerEntry, cache);
@@ -201,7 +202,7 @@ public static class OnlineStateCanonicalizer
         if (ledger.LatePickups.Count != 0)
         {
             item.Member("latePickups"u8);
-            WriteCanonicalArray(builder, ledger.LatePickups, WriteLatePickup);
+            WriteChunkedArray(builder, ledger.LatePickups, WriteLatePickup);
         }
 
         item.End();
@@ -212,305 +213,273 @@ public static class OnlineStateCanonicalizer
         var builder = new CanonicalSegmentBuilder();
         var item = new CanonicalObject(builder.Glue);
         item.Member("arcs"u8);
-        WriteCanonicalArray(builder, travel.TravelTimes.OrderBy(
-            arc => arc.Key.FromNodeId.Value, StringComparer.Ordinal)
-            .ThenBy(arc => arc.Key.ToNodeId.Value, StringComparer.Ordinal), WriteArc);
+        var arcs = travel.TravelTimes
+            .OrderBy(arc => arc.Key.FromNodeId.Value, StringComparer.Ordinal)
+            .ThenBy(arc => arc.Key.ToNodeId.Value, StringComparer.Ordinal);
+        WriteChunkedArray(builder, arcs, WriteArc);
         item.Member("snapshotHash"u8).String(travel.SnapshotHash);
         item.Member("version"u8).Integer(travel.Version);
         item.End();
         return builder.Build();
     }
 
-    private static void WriteShadowAllocation(
-        Utf8JsonWriter writer, KeyValuePair<RequestId, ShadowAllocation> pair)
+    private static void WriteArc(CanonicalBuffer buffer, KeyValuePair<TravelArc, Duration> arc)
     {
-        writer.WriteStartObject();
-        writer.WriteString("requestId", pair.Key.Value);
-        writer.WriteString("class", pair.Value.Class switch
+        var item = new CanonicalObject(buffer);
+        item.Member("fromNodeId"u8).String(arc.Key.FromNodeId.Value);
+        item.Member("toNodeId"u8).String(arc.Key.ToNodeId.Value);
+        item.Member("travelTimeMs"u8).Integer(arc.Value.Milliseconds);
+        item.End();
+    }
+
+    private static void WriteShadowAllocation(
+        CanonicalBuffer buffer, KeyValuePair<RequestId, ShadowAllocation> pair)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("class"u8).String(pair.Value.Class switch
         {
             ShadowAllocationClass.Guaranteed => "guaranteed",
             ShadowAllocationClass.Allowed => "allowed",
             _ => throw new InvalidOperationException("Unknown commitment allocation class."),
         });
-        writer.WriteString("score", pair.Value.Score);
-        writer.WriteEndObject();
+        item.Member("requestId"u8).String(pair.Key.Value);
+        item.Member("score"u8).String(pair.Value.Score);
+        item.End();
     }
 
-    private static void WriteVehicle(Utf8JsonWriter writer, VehicleState vehicle)
+    private static void WriteVehicle(CanonicalBuffer buffer, VehicleState vehicle)
     {
-        writer.WriteStartObject();
-        writer.WriteString("vehicleId", vehicle.Id.Value);
-        writer.WriteNumber("capacity", vehicle.Capacity);
-        writer.WriteNumber("occupiedSeats", vehicle.OccupiedSeats);
-        writer.WritePropertyName("position");
-        WritePosition(writer, vehicle.Position);
-        WriteRequestSet(
-            writer,
-            "onboardRequestIds",
-            vehicle.OnboardRequestIds);
-        WriteRequestSet(
-            writer,
-            "acceptedRequestIds",
-            vehicle.AcceptedRequestIds);
-        writer.WritePropertyName("route");
-        WriteRoute(writer, vehicle.Route);
-        writer.WriteNumber(
-            "lastObservedEpoch",
-            vehicle.LastObservedEpoch);
-        writer.WriteEndObject();
+        var item = new CanonicalObject(buffer);
+        WriteRequestSet(item.Member("acceptedRequestIds"u8), vehicle.AcceptedRequestIds);
+        item.Member("capacity"u8).Integer(vehicle.Capacity);
+        item.Member("lastObservedEpoch"u8).Integer(vehicle.LastObservedEpoch);
+        item.Member("occupiedSeats"u8).Integer(vehicle.OccupiedSeats);
+        WriteRequestSet(item.Member("onboardRequestIds"u8), vehicle.OnboardRequestIds);
+        WritePosition(item.Member("position"u8), vehicle.Position);
+        WriteRoute(item.Member("route"u8), vehicle.Route);
+        item.Member("vehicleId"u8).String(vehicle.Id.Value);
+        item.End();
     }
 
-    private static void WriteArc(Utf8JsonWriter writer, KeyValuePair<TravelArc, Duration> arc)
+    private static void WriteRequest(CanonicalBuffer buffer, RideRequest request)
     {
-        writer.WriteStartObject();
-        writer.WriteString(
-            "fromNodeId",
-            arc.Key.FromNodeId.Value);
-        writer.WriteString("toNodeId", arc.Key.ToNodeId.Value);
-        writer.WriteNumber(
-            "travelTimeMs",
-            arc.Value.Milliseconds);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteLedgerEntry(Utf8JsonWriter writer, CommitmentLedgerEntry entry)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("kind", entry.Kind == CommitmentLedgerEntryKind.InitialPromise
-            ? "initialPromise"
-            : "revision");
-        writer.WriteString("publicationId", entry.PublicationId);
-        writer.WriteString("reasonCode", entry.ReasonCode);
-        writer.WriteNumber("sourceEventSeq", entry.SourceEventSequence);
-        WritePublishedPromise(writer, "publishedPromise", entry.PublishedPromise);
-        if (entry.PreviousPromise is { } previous)
-        {
-            WritePublishedPromise(writer, "previousPromise", previous);
-        }
-
-        writer.WritePropertyName("exogenousProjection");
-        CommitmentContractCodec.WritePromise(
-            writer, OnlineDecisionActionMapper.MapPromise(entry.ExogenousProjection));
-        WriteVector(writer, "exogenousDelta", entry.Deltas.Exogenous);
-        WriteVector(writer, "decisionDelta", entry.Deltas.DecisionInduced);
-        WriteVector(writer, "visibleDelta", entry.Deltas.Visible);
-        WriteVector(writer, "budgetBefore", entry.BudgetBefore);
-        WriteVector(writer, "budgetAfter", entry.BudgetAfter);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteLatePickup(Utf8JsonWriter writer, ObservedLatePickup late)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("requestId", late.RequestId.Value);
-        writer.WriteString("vehicleId", late.VehicleId.Value);
-        writer.WriteNumber("latestPickupMs", late.LatestPickup.Milliseconds);
-        writer.WriteNumber("actualPickupMs", late.ActualPickup.Milliseconds);
-        writer.WriteNumber("sourceEventSeq", late.SourceEventSequence);
-        writer.WriteNumber("recordedEpoch", late.RecordedEpoch);
-        writer.WriteEndObject();
-    }
-
-    private static void WritePublishedPromise(
-        Utf8JsonWriter writer, string field, PublishedPromise promise)
-    {
-        writer.WritePropertyName(field);
-        writer.WriteStartObject();
-        writer.WriteNumber("version", promise.Version.Value);
-        writer.WriteNumber("publishedEpoch", promise.PublishedEpoch);
-        writer.WriteNumber("publishedAtMs", promise.PublishedAt.Milliseconds);
-        writer.WritePropertyName("projection");
-        CommitmentContractCodec.WritePromise(
-            writer, OnlineDecisionActionMapper.MapPromise(promise.Projection));
-        writer.WriteEndObject();
-    }
-
-    private static void WriteVector(Utf8JsonWriter writer, string field, CommitmentVector vector)
-    {
-        writer.WritePropertyName(field);
-        CommitmentContractCodec.WriteVector(writer, OnlineDecisionActionMapper.MapVector(vector));
-    }
-
-    private static void WriteBreach(Utf8JsonWriter writer, CommitmentBreachRecord breach)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("breachId", breach.BreachId);
-        writer.WriteString("requestId", breach.RequestId.Value);
-        writer.WriteBoolean("normalOperation", breach.NormalOperation);
-        writer.WriteString("kind", "exogenousServiceQuality");
-        writer.WritePropertyName("serviceQualityWitnesses");
-        writer.WriteStartArray();
-        foreach (var witness in breach.ServiceQualityWitnesses)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("requestId", witness.RequestId.Value);
-            writer.WriteString("code", witness.Code);
-            writer.WriteString("dimension", witness.Dimension);
-            writer.WriteNumber("contractualMilliseconds", witness.ContractualMilliseconds);
-            writer.WriteNumber("exogenousMilliseconds", witness.ExogenousMilliseconds);
-            writer.WriteEndObject();
-        }
-
-        writer.WriteEndArray();
-
-        WritePublishedPromise(writer, "previousPromise", breach.PreviousPromise);
-        writer.WritePropertyName("exogenousProjection");
-        CommitmentContractCodec.WritePromise(writer, OnlineDecisionActionMapper.MapPromise(breach.ExogenousProjection));
-        writer.WritePropertyName("safetyProjection");
-        CommitmentContractCodec.WritePromise(writer, OnlineDecisionActionMapper.MapPromise(breach.SafetyProjection));
-        writer.WritePropertyName("deltas");
-        writer.WriteStartObject();
-        WriteVector(writer, "exogenous", breach.Deltas.Exogenous);
-        WriteVector(writer, "decisionInduced", breach.Deltas.DecisionInduced);
-        WriteVector(writer, "visible", breach.Deltas.Visible);
-        writer.WriteEndObject();
-        WriteVector(writer, "budgetBefore", breach.BudgetBefore);
-        WriteVector(writer, "attemptedBudgetAfter", breach.AttemptedBudgetAfter);
-        WriteIdentifiers(writer, "witnessCodes", breach.WitnessCodes);
-        writer.WriteNumber("recordedAtMs", breach.RecordedAt.Milliseconds);
-        writer.WriteNumber("recordedEpoch", breach.RecordedEpoch);
-        writer.WriteNumber("sourceEventSeq", breach.SourceEventSequence);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteRequest(Utf8JsonWriter writer, RideRequest request)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("requestId", request.Id.Value);
-        writer.WriteNumber("arrivalTimeMs", request.ArrivalTime.Milliseconds);
-        writer.WriteString("originNodeId", request.OriginNodeId.Value);
-        writer.WriteString(
-            "destinationNodeId",
-            request.DestinationNodeId.Value);
-        writer.WriteNumber(
-            "earliestPickupMs",
-            request.EarliestPickup.Milliseconds);
-        writer.WriteNumber(
-            "latestPickupMs",
-            request.LatestPickup.Milliseconds);
-        writer.WriteNumber(
-            "maxRideTimeMs",
-            request.MaxRideTime.Milliseconds);
-        writer.WriteNumber("partySize", request.PartySize);
-        writer.WriteString("serviceClass", request.ServiceClass);
-        writer.WriteString(
-            "commitmentPolicyId",
-            request.CommitmentPolicyId);
-        writer.WriteString("lifecycle", ToProtocolValue(request.Lifecycle));
-
-        if (request.AssignedVehicleId is VehicleId vehicleId)
-        {
-            writer.WriteString("assignedVehicleId", vehicleId.Value);
-        }
+        var item = new CanonicalObject(buffer);
 
         if (request.ActualPickupTime is SimTime pickupTime)
         {
-            writer.WriteNumber(
-                "actualPickupTimeMs",
-                pickupTime.Milliseconds);
+            item.Member("actualPickupTimeMs"u8).Integer(pickupTime.Milliseconds);
         }
 
-        writer.WriteEndObject();
+        item.Member("arrivalTimeMs"u8).Integer(request.ArrivalTime.Milliseconds);
+
+        if (request.AssignedVehicleId is VehicleId vehicleId)
+        {
+            item.Member("assignedVehicleId"u8).String(vehicleId.Value);
+        }
+
+        item.Member("commitmentPolicyId"u8).String(request.CommitmentPolicyId);
+        item.Member("destinationNodeId"u8).String(request.DestinationNodeId.Value);
+        item.Member("earliestPickupMs"u8).Integer(request.EarliestPickup.Milliseconds);
+        item.Member("latestPickupMs"u8).Integer(request.LatestPickup.Milliseconds);
+        item.Member("lifecycle"u8).String(ToProtocolValue(request.Lifecycle));
+        item.Member("maxRideTimeMs"u8).Integer(request.MaxRideTime.Milliseconds);
+        item.Member("originNodeId"u8).String(request.OriginNodeId.Value);
+        item.Member("partySize"u8).Integer(request.PartySize);
+        item.Member("requestId"u8).String(request.Id.Value);
+        item.Member("serviceClass"u8).String(request.ServiceClass);
+        item.End();
     }
 
-    private static void WritePosition(
-        Utf8JsonWriter writer,
-        VehiclePosition position)
+    private static void WritePosition(CanonicalBuffer buffer, VehiclePosition position)
     {
-        writer.WriteStartObject();
+        var item = new CanonicalObject(buffer);
 
         switch (position)
         {
             case NodePosition node:
-                writer.WriteString("kind", "node");
-                writer.WriteString("nodeId", node.NodeId.Value);
+                item.Member("kind"u8).String("node");
+                item.Member("nodeId"u8).String(node.NodeId.Value);
                 break;
             case EdgeProgressPosition edge:
-                writer.WriteString("kind", "edgeProgress");
-                writer.WriteString("fromNodeId", edge.FromNodeId.Value);
-                writer.WriteString("toNodeId", edge.ToNodeId.Value);
-                writer.WriteString("edgeId", edge.EdgeId);
-                writer.WriteNumber(
-                    "progressPermille",
-                    edge.ProgressPermille);
+                item.Member("edgeId"u8).String(edge.EdgeId);
+                item.Member("fromNodeId"u8).String(edge.FromNodeId.Value);
+                item.Member("kind"u8).String("edgeProgress");
+                item.Member("progressPermille"u8).Integer(edge.ProgressPermille);
+                item.Member("toNodeId"u8).String(edge.ToNodeId.Value);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(position));
         }
 
-        writer.WriteEndObject();
+        item.End();
     }
 
-    private static void WriteRequestSet(
-        Utf8JsonWriter writer,
-        string propertyName,
-        IEnumerable<RequestId> values) =>
-        WriteIdentifiers(writer, propertyName, values.Select(value => value.Value));
-
-    private static void WriteIdentifiers(
-        Utf8JsonWriter writer,
-        string propertyName,
-        IEnumerable<string> values)
+    private static void WriteRoute(CanonicalBuffer buffer, RoutePlan route)
     {
-        writer.WritePropertyName(propertyName);
-        writer.WriteStartArray();
-        foreach (var value in values.Order(StringComparer.Ordinal))
+        var item = new CanonicalObject(buffer);
+        item.Member("executedStopCount"u8).Integer(route.ExecutedStopCount);
+        WriteArray(item.Member("frozenPrefix"u8), route.FrozenPrefix, WriteStop);
+        WriteArray(item.Member("mutableSuffix"u8), route.MutableSuffix, WriteStop);
+        item.Member("planVersion"u8).Integer(route.Version.Value);
+        item.End();
+    }
+
+    private static void WriteStop(CanonicalBuffer buffer, RouteStop stop)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("kind"u8).String(StopKind(stop.Kind));
+        item.Member("nodeId"u8).String(stop.NodeId.Value);
+        if (stop.RequestId is RequestId requestId)
         {
-            writer.WriteStringValue(value);
+            item.Member("requestId"u8).String(requestId.Value);
         }
 
-        writer.WriteEndArray();
+        item.Member("serviceDurationMs"u8).Integer(stop.ServiceDuration.Milliseconds);
+        item.Member("stopId"u8).String(stop.StopId.Value);
+        item.End();
     }
 
-    private static void WriteRoute(Utf8JsonWriter writer, RoutePlan route)
-    {
-        writer.WriteStartObject();
-        writer.WriteNumber("planVersion", route.Version.Value);
-        writer.WriteNumber("executedStopCount", route.ExecutedStopCount);
-        writer.WritePropertyName("frozenPrefix");
-        WriteStops(writer, route.FrozenPrefix);
-        writer.WritePropertyName("mutableSuffix");
-        WriteStops(writer, route.MutableSuffix);
-        writer.WriteEndObject();
-    }
+    private static void WriteRequestSet(CanonicalBuffer buffer, IEnumerable<RequestId> values) =>
+        WriteArray(buffer, values.Select(value => value.Value).Order(StringComparer.Ordinal), WriteIdentifier);
 
-    private static void WriteStops(
-        Utf8JsonWriter writer,
-        IEnumerable<RouteStop> stops)
-    {
-        writer.WriteStartArray();
+    private static void WriteIdentifier(CanonicalBuffer buffer, string value) => buffer.String(value);
 
-        foreach (var stop in stops)
+    private static void WriteLedgerEntry(CanonicalBuffer buffer, CommitmentLedgerEntry entry)
+    {
+        var item = new CanonicalObject(buffer);
+        WriteVector(item.Member("budgetAfter"u8), entry.BudgetAfter);
+        WriteVector(item.Member("budgetBefore"u8), entry.BudgetBefore);
+        WriteVector(item.Member("decisionDelta"u8), entry.Deltas.DecisionInduced);
+        WriteVector(item.Member("exogenousDelta"u8), entry.Deltas.Exogenous);
+        WritePromiseProjection(item.Member("exogenousProjection"u8), entry.ExogenousProjection);
+        item.Member("kind"u8).String(entry.Kind == CommitmentLedgerEntryKind.InitialPromise
+            ? "initialPromise"
+            : "revision");
+        if (entry.PreviousPromise is { } previous)
         {
-            writer.WriteStartObject();
-            writer.WriteString("stopId", stop.StopId.Value);
-            writer.WriteString("nodeId", stop.NodeId.Value);
-            writer.WriteString(
-                "kind",
-                stop.Kind switch
-                {
-                    RideBound.Domain.Routes.RouteStopKind.Waypoint =>
-                        "waypoint",
-                    RideBound.Domain.Routes.RouteStopKind.Pickup =>
-                        "pickup",
-                    RideBound.Domain.Routes.RouteStopKind.DropOff =>
-                        "dropOff",
-                    _ => throw new ArgumentOutOfRangeException(nameof(stop)),
-                });
-
-            if (stop.RequestId is RequestId requestId)
-            {
-                writer.WriteString("requestId", requestId.Value);
-            }
-
-            writer.WriteNumber(
-                "serviceDurationMs",
-                stop.ServiceDuration.Milliseconds);
-            writer.WriteEndObject();
+            WritePublishedPromise(item.Member("previousPromise"u8), previous);
         }
 
-        writer.WriteEndArray();
+        item.Member("publicationId"u8).String(entry.PublicationId);
+        WritePublishedPromise(item.Member("publishedPromise"u8), entry.PublishedPromise);
+        item.Member("reasonCode"u8).String(entry.ReasonCode);
+        item.Member("sourceEventSeq"u8).Integer(entry.SourceEventSequence);
+        WriteVector(item.Member("visibleDelta"u8), entry.Deltas.Visible);
+        item.End();
     }
+
+    private static void WriteLatePickup(CanonicalBuffer buffer, ObservedLatePickup late)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("actualPickupMs"u8).Integer(late.ActualPickup.Milliseconds);
+        item.Member("latestPickupMs"u8).Integer(late.LatestPickup.Milliseconds);
+        item.Member("recordedEpoch"u8).Integer(late.RecordedEpoch);
+        item.Member("requestId"u8).String(late.RequestId.Value);
+        item.Member("sourceEventSeq"u8).Integer(late.SourceEventSequence);
+        item.Member("vehicleId"u8).String(late.VehicleId.Value);
+        item.End();
+    }
+
+    private static void WriteBreach(CanonicalBuffer buffer, CommitmentBreachRecord breach)
+    {
+        var item = new CanonicalObject(buffer);
+        WriteVector(item.Member("attemptedBudgetAfter"u8), breach.AttemptedBudgetAfter);
+        item.Member("breachId"u8).String(breach.BreachId);
+        WriteVector(item.Member("budgetBefore"u8), breach.BudgetBefore);
+        WriteDeltas(item.Member("deltas"u8), breach.Deltas);
+        WritePromiseProjection(item.Member("exogenousProjection"u8), breach.ExogenousProjection);
+
+        item.Member("kind"u8).String("exogenousServiceQuality");
+
+        item.Member("normalOperation"u8).Boolean(breach.NormalOperation);
+        WritePublishedPromise(item.Member("previousPromise"u8), breach.PreviousPromise);
+        item.Member("recordedAtMs"u8).Integer(breach.RecordedAt.Milliseconds);
+        item.Member("recordedEpoch"u8).Integer(breach.RecordedEpoch);
+        item.Member("requestId"u8).String(breach.RequestId.Value);
+        WritePromiseProjection(item.Member("safetyProjection"u8), breach.SafetyProjection);
+
+        WriteArray(item.Member("serviceQualityWitnesses"u8), breach.ServiceQualityWitnesses, WriteServiceQualityWitness);
+        item.Member("sourceEventSeq"u8).Integer(breach.SourceEventSequence);
+        WriteArray(item.Member("witnessCodes"u8), breach.WitnessCodes.Order(StringComparer.Ordinal), WriteIdentifier);
+        item.End();
+    }
+
+    private static void WriteServiceQualityWitness(CanonicalBuffer buffer, ServiceQualityBreach witness)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("code"u8).String(witness.Code);
+        item.Member("contractualMilliseconds"u8).Integer(witness.ContractualMilliseconds);
+        item.Member("dimension"u8).String(witness.Dimension);
+        item.Member("exogenousMilliseconds"u8).Integer(witness.ExogenousMilliseconds);
+        item.Member("requestId"u8).String(witness.RequestId.Value);
+        item.End();
+    }
+
+    private static void WriteDeltas(CanonicalBuffer buffer, ThreeWayPromiseDelta deltas)
+    {
+        var item = new CanonicalObject(buffer);
+        WriteVector(item.Member("decisionInduced"u8), deltas.DecisionInduced);
+        WriteVector(item.Member("exogenous"u8), deltas.Exogenous);
+        WriteVector(item.Member("visible"u8), deltas.Visible);
+        item.End();
+    }
+
+    private static void WritePublishedPromise(CanonicalBuffer buffer, PublishedPromise promise)
+    {
+        var item = new CanonicalObject(buffer);
+        WritePromiseProjection(item.Member("projection"u8), promise.Projection);
+        item.Member("publishedAtMs"u8).Integer(promise.PublishedAt.Milliseconds);
+        item.Member("publishedEpoch"u8).Integer(promise.PublishedEpoch);
+        item.Member("version"u8).Integer(promise.Version.Value);
+        item.End();
+    }
+
+    private static void WritePromiseProjection(CanonicalBuffer buffer, PromiseProjection promise)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("dropEtaMs"u8).Integer(promise.DropEta.Milliseconds);
+        item.Member("dropNodeId"u8).String(promise.DropNodeId.Value);
+        item.Member("dropStopId"u8).String(promise.DropStopId.Value);
+        item.Member("pickupEtaMs"u8).Integer(promise.PickupEta.Milliseconds);
+        item.Member("pickupNodeId"u8).String(promise.PickupNodeId.Value);
+        item.Member("pickupStopId"u8).String(promise.PickupStopId.Value);
+        item.Member("requestId"u8).String(promise.RequestId.Value);
+        WriteArray(item.Member("serviceOrder"u8), promise.ServiceOrder, WriteServiceToken);
+        item.Member("vehicleId"u8).String(promise.VehicleId.Value);
+        item.End();
+    }
+
+    private static void WriteServiceToken(CanonicalBuffer buffer, PromiseServiceToken token)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("kind"u8).String(StopKind(token.Kind));
+        if (token.RequestId is RequestId requestId)
+        {
+            item.Member("requestId"u8).String(requestId.Value);
+        }
+
+        item.Member("stopId"u8).String(token.StopId.Value);
+        item.End();
+    }
+
+    private static void WriteVector(CanonicalBuffer buffer, CommitmentVector value)
+    {
+        var item = new CanonicalObject(buffer);
+        item.Member("dropEtaTotalMs"u8).Integer(value.DropEtaTotalMs);
+        item.Member("dropStopSwitchCount"u8).Integer(value.DropStopSwitchCount);
+        item.Member("pickupEtaTotalMs"u8).Integer(value.PickupEtaTotalMs);
+        item.Member("pickupStopSwitchCount"u8).Integer(value.PickupStopSwitchCount);
+        item.Member("vehicleSwitchCount"u8).Integer(value.VehicleSwitchCount);
+        item.End();
+    }
+
+    private static string StopKind(RouteStopKind kind) => kind switch
+    {
+        RouteStopKind.Waypoint => "waypoint",
+        RouteStopKind.Pickup => "pickup",
+        RouteStopKind.DropOff => "dropOff",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
 
     private static string ToProtocolValue(RequestLifecycle lifecycle) =>
         lifecycle switch

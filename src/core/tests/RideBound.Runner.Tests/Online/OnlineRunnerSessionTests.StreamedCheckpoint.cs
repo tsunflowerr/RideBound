@@ -10,6 +10,8 @@ namespace RideBound.Runner.Tests.Online;
 
 public sealed partial class OnlineRunnerSessionTests
 {
+    private const string CheckpointServiceClass = "đỗ \"\\\u0001😀";
+
     [Theory]
     [InlineData(null)]
     [InlineData("light-v1")]
@@ -39,6 +41,8 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.True(parsed.IsSuccess, parsed.Error?.Message);
         var checkpoint = parsed.Value!;
         var state = checkpoint.Content.OnlineState;
+        var request = Assert.Single(state.GetProperty("requests").EnumerateArray());
+        Assert.Equal(CheckpointServiceClass, request.GetProperty("serviceClass").GetString());
         var history = Assert.Single(state.GetProperty("commitmentLedger").EnumerateArray());
         var entry = Assert.Single(history.GetProperty("entries").EnumerateArray());
         Assert.Equal(
@@ -51,6 +55,8 @@ public sealed partial class OnlineRunnerSessionTests
         using var conventionalPayload = JsonDocument.Parse(
             CheckpointPayloadCodec.Encode(checkpoint with { CheckpointHash = hash }));
         var conventional = CanonicalJson.Serialize(envelope with { Payload = conventionalPayload.RootElement });
+        var repeated = ReadStreamedEnvelope(session.Process(checkpointRequest));
+        Assert.Equal(conventional, CanonicalJson.Serialize(repeated));
 
         using var output = await RunCheckpointTransport(configuration,
             hello, initial, bootstrap, firstAck, Bytes(booking), secondAck, checkpointRequest);
@@ -78,6 +84,7 @@ public sealed partial class OnlineRunnerSessionTests
     {
         var bootstrap = JsonNode.Parse(ReadFixture("wp2/valid-bootstrap-event-batch.json"))!;
         var events = bootstrap["payload"]!["events"]!;
+        events[1]!["payload"]!["request"]!["serviceClass"] = CheckpointServiceClass;
         events[2]!["payload"]!["vehicle"]!["route"]!["mutableSuffix"] = new JsonArray();
         var arcs = events[0]!["payload"]!["snapshot"]!["arcs"]!.AsArray();
         for (var index = 259; index >= 0; index--)

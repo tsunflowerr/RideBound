@@ -1,9 +1,6 @@
-using System.Buffers;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using RideBound.Application.State;
 using RideBound.Application.Travel;
-using RideBound.Contracts.Serialization;
 using RideBound.Runner.Online;
 
 namespace RideBound.Runner.StateAudit;
@@ -15,17 +12,14 @@ internal sealed class OnlineStateCanonicalCache
     private readonly ConditionalWeakTable<TravelTimeSnapshot, CanonicalSegments> _travel = new();
     private readonly ConditionalWeakTable<object, byte[]> _entities = new();
 
-    public CanonicalSegments? FindState(OnlineState state) =>
-        _states.TryGetValue(state, out var result) ? result : null;
-
     public CanonicalSegments State(OnlineState state) =>
-        FindState(state) ?? _states.GetValue(state, value => OnlineStateCanonicalizer.CanonicalizeSegments(value, this));
+        _states.GetValue(state, value => OnlineStateCanonicalizer.CanonicalizeSegments(value, this));
 
     public CanonicalSegments Travel(TravelTimeSnapshot snapshot) =>
         _travel.GetValue(snapshot, OnlineStateCanonicalizer.CanonicalizeTravelTimes);
 
     // Each entity type has one projection, cached only while the entity is alive.
-    public ReadOnlyMemory<byte> Entity<T>(T item, Action<Utf8JsonWriter, T> write)
+    public ReadOnlyMemory<byte> Entity<T>(T item, Action<CanonicalBuffer, T> write)
         where T : class
     {
         if (_entities.TryGetValue(item, out var canonical))
@@ -35,13 +29,9 @@ internal sealed class OnlineStateCanonicalCache
 
         return _entities.GetValue(item, key =>
         {
-            var buffer = new ArrayBufferWriter<byte>();
-            using (var writer = new Utf8JsonWriter(buffer))
-            {
-                write(writer, (T)key);
-            }
-
-            return CanonicalJson.Canonicalize(buffer.WrittenSpan);
+            var buffer = new CanonicalBuffer(256);
+            write(buffer, (T)key);
+            return buffer.WrittenMemory.ToArray();
         });
     }
 }

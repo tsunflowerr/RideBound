@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Text.Json;
 using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
@@ -19,16 +17,13 @@ public sealed partial class RunnerSession
     // The member names, including those in stateIdentityBefore, are in canonical ordinal order.
     private IReadOnlyList<ReadOnlyMemory<byte>> CreateCanonicalInputParts(byte[] canonicalBatch)
     {
-        var identity = new ArrayBufferWriter<byte>(160);
-        using (var writer = new Utf8JsonWriter(identity))
-        {
-            writer.WriteStartObject();
-            writer.WriteNumber("epochId", _appliedEpoch);
-            writer.WriteNumber("nextEventSeq", _nextEventSequence);
-            writer.WriteNumber("simTimeMs", _simulationTimeMilliseconds);
-            writer.WriteString("stateHash", _stateHash.Value);
-            writer.WriteEndObject();
-        }
+        var identity = new CanonicalBuffer(160);
+        var item = new CanonicalObject(identity);
+        item.Member("epochId"u8).Integer(_appliedEpoch);
+        item.Member("nextEventSeq"u8).Integer(_nextEventSequence);
+        item.Member("simTimeMs"u8).Integer(_simulationTimeMilliseconds);
+        item.Member("stateHash"u8).String(_stateHash.Value);
+        item.End();
 
         return _c1Configuration is null && _onlineCoordinator is { } coordinator
             ?

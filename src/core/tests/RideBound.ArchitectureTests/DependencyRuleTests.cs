@@ -14,14 +14,11 @@ public sealed class DependencyRuleTests
                 ["RideBound.Application", "RideBound.Domain"],
             ["RideBound.Solvers.OrTools"] =
                 ["RideBound.Application", "RideBound.Domain"],
-            ["RideBound.Infrastructure"] =
-                ["RideBound.Application", "RideBound.Contracts", "RideBound.Domain"],
             ["RideBound.Runner"] =
                 [
                     "RideBound.Algorithms",
                     "RideBound.Application",
                     "RideBound.Contracts",
-                    "RideBound.Infrastructure",
                     "RideBound.Solvers.OrTools",
                 ],
         };

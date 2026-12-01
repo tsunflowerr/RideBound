@@ -10,8 +10,8 @@ namespace RideBound.Runner.Tests.Online;
 public sealed partial class OnlineRunnerSessionTests
 {
     [Theory]
-    [InlineData("+Infinity", "guaranteed")]
-    [InlineData("-Infinity", "allowed")]
+    [InlineData("1", "guaranteed")]
+    [InlineData("-1", "allowed")]
     public void Shadow_class_is_frozen_at_the_first_promise_and_retained_in_checkpoint(
         string threshold, string expectedClass)
     {
@@ -43,7 +43,7 @@ public sealed partial class OnlineRunnerSessionTests
     public void Shadow_scores_the_remaining_route_when_booking_and_boarding_share_a_batch()
     {
         using var network = new ShadowNetworkFixture();
-        var configuration = C1RunnerConfiguration.Decode(Bytes(network.Configuration("+Infinity")));
+        var configuration = C1RunnerConfiguration.Decode(Bytes(network.Configuration("1")));
         var session = OpenC1(configuration);
         var route = BootstrapForServiceQuality(session);
         var pickup = JsonNode.Parse(CreateLateBoardingBatch(route))!["payload"]!["events"]!.AsArray();
@@ -70,7 +70,7 @@ public sealed partial class OnlineRunnerSessionTests
     public void Shadow_configuration_requires_a_matching_policy_and_network_hash()
     {
         using var network = new ShadowNetworkFixture();
-        var root = network.Configuration("+Infinity");
+        var root = network.Configuration("1");
         var missingNetwork = root.DeepClone().AsObject();
         missingNetwork.Remove("shadowAllocation");
         Assert.Throws<InvalidDataException>(() => C1RunnerConfiguration.Decode(Bytes(missingNetwork)));

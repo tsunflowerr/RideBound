@@ -4,7 +4,6 @@
     <Project Path="RideBound.Application/RideBound.Application.csproj" />
     <Project Path="RideBound.Contracts/RideBound.Contracts.csproj" />
     <Project Path="RideBound.Domain/RideBound.Domain.csproj" />
-    <Project Path="RideBound.Infrastructure/RideBound.Infrastructure.csproj" />
     <Project Path="RideBound.Runner/RideBound.Runner.csproj" />
     <Project Path="RideBound.Solvers.OrTools/RideBound.Solvers.OrTools.csproj" />
   </Folder>

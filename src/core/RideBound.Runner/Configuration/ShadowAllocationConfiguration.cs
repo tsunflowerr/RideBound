@@ -7,13 +7,8 @@ using RideBound.Algorithms.Shareability;
 namespace RideBound.Runner.Configuration;
 
 /// <summary>
-/// The `shadowAllocation` key of the C1 configuration. Per-cell
-/// Shadow Control inputs (the comparison emulator's makeCellCtx and frozen threshold) and the full
-/// free-flow network, read from a directory whose two files must match the given SHA-256 values:
-/// D.u16 (N*N little-endian uint16 seconds) and network.json (N, nZones, csrStart, csrTo, csrW,
-/// zoneIdx). Doubles are decimal strings because canonical JSON holds integers only.
-/// `networkNodes` maps every run node identifier of the cell (the simulator adapter's opaque ids) to its
-/// network node index; made from the adapter's own identifier function.
+/// Reads Shadow Control settings and verifies the SHA-256 of D.u16 and network.json.
+/// The matrix stores little-endian uint16 seconds. A node map binds runner IDs to network indices.
 /// </summary>
 public static class ShadowAllocationConfiguration
 {
@@ -199,20 +194,16 @@ public static class ShadowAllocationConfiguration
                 : throw new InvalidDataException($"shadowAllocation.{name} holds non-negative integers."))
             .ToArray();
 
-    // A decimal string parses to the exact double JavaScript wrote; "+Infinity"/"-Infinity" for theta 0 / 100 %.
+    // Canonical JSON accepts integers, so floating-point inputs are strings.
     private static double Decimal(JsonElement value, string name)
     {
         var text = value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : throw new InvalidDataException($"shadowAllocation.{name} holds decimal strings.");
 
-        return text switch
-        {
-            "+Infinity" => double.PositiveInfinity,
-            "-Infinity" => double.NegativeInfinity,
-            _ when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
-                && double.IsFinite(result) => result,
-            _ => throw new InvalidDataException($"shadowAllocation.{name} holds decimal strings."),
-        };
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+            && double.IsFinite(result)
+                ? result
+                : throw new InvalidDataException($"shadowAllocation.{name} holds decimal strings.");
     }
 }

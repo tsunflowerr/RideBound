@@ -32,7 +32,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
         CandidateGenerationOptions generation,
         SolverBackedRidePoolingPolicyOptions solver,
         CommitmentPolicy[] policies,
-        bool recordLatePickups,
         ShadowAllocationInputs? shadowAllocation,
         TravelTimeForecast? planningForecast)
     {
@@ -40,7 +39,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
         PolicyVersion = policyVersion;
         CandidateGeneration = generation;
         Solver = solver;
-        RecordLatePickups = recordLatePickups;
         ShadowAllocation = shadowAllocation;
         PlanningForecast = planningForecast;
         _policies = new CommitmentPolicyCatalog(policies);
@@ -50,7 +48,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
     public string PolicyVersion { get; }
     public CandidateGenerationOptions CandidateGeneration { get; }
     public SolverBackedRidePoolingPolicyOptions Solver { get; }
-    public bool RecordLatePickups { get; }
     public ShadowAllocationInputs? ShadowAllocation { get; }
     public TravelTimeForecast? PlanningForecast { get; }
 
@@ -128,14 +125,10 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
                 "Candidate relocation and at least one relocation-enabled rider policy must be configured together.");
         }
 
-        var recordLatePickups = root.TryGetProperty("lateBoarding", out _)
-            ? Text(root, "lateBoarding") switch
-            {
-                "record-v1" => true,
-                "reject" => false,
-                _ => throw new InvalidDataException("lateBoarding must be record-v1 or reject."),
-            }
-            : false;
+        if (root.TryGetProperty("lateBoarding", out _) && Text(root, "lateBoarding") != "record-v1")
+        {
+            throw new InvalidDataException("lateBoarding must be record-v1.");
+        }
 
         var forecast = root.TryGetProperty("planningForecast", out var forecastElement)
             ? ReadPlanningForecast(forecastElement)
@@ -149,7 +142,7 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
             ReadExecutionBudget(root.GetProperty("solverExecution")));
         return new C1RunnerConfiguration(
             contentHash, policyVersion, generation, solver, policies,
-            recordLatePickups, shadow, forecast);
+            shadow, forecast);
     }
 
     public bool TryGetPolicy(string policyId, out CommitmentPolicy policy) =>

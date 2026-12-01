@@ -84,24 +84,15 @@ public sealed partial class OnlineRunnerSessionTests
     }
 
     [Theory]
+    [InlineData(null)]
     [InlineData("record-v1")]
-    [InlineData("reject")]
-    public void Late_boarding_mode_controls_the_checkpoint_state(string mode)
+    public void C1_records_late_boarding_with_or_without_the_explicit_setting(string? mode)
     {
         var configuration = ReadServiceQualityConfiguration(mode);
         var live = OpenC1(configuration);
         var route = BootstrapForServiceQuality(live);
         _ = ConfirmServiceQualityBooking(live);
-        var checkpoint = ReadCheckpoint(live);
         var boarding = CreateLateBoardingBatch(route);
-        if (mode == "reject")
-        {
-            var error = live.Process(boarding).Response;
-            Assert.Equal("error", error?.MessageType.Value);
-            Assert.Equal("SCHEMA_VALIDATION_FAILED", error?.Payload.GetProperty("code").GetString());
-            Assert.Equal(checkpoint.CheckpointHash, ReadCheckpoint(live).CheckpointHash);
-            return;
-        }
 
         var decision = ReadDecision(live, boarding).Decision;
         AcknowledgeServiceQualityDecision(live, decision, 3, 2_500);
@@ -125,10 +116,16 @@ public sealed partial class OnlineRunnerSessionTests
     {
         var original = ReadServiceQualityConfiguration();
         var enabled = ReadServiceQualityConfiguration("record-v1");
-        Assert.False(original.RecordLatePickups);
-        Assert.True(enabled.RecordLatePickups);
         Assert.NotEqual(original.ContentHash, enabled.ContentHash);
-        Assert.Throws<InvalidDataException>(() => ReadServiceQualityConfiguration("unknown"));
+    }
+
+    [Theory]
+    [InlineData("reject")]
+    [InlineData("unknown")]
+    public void C1_refuses_unsupported_late_boarding_modes(string mode)
+    {
+        var error = Assert.Throws<InvalidDataException>(() => ReadServiceQualityConfiguration(mode));
+        Assert.Equal("lateBoarding must be record-v1.", error.Message);
     }
 
     private static C1RunnerConfiguration ReadServiceQualityConfiguration(string? lateBoarding = null)

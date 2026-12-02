@@ -47,8 +47,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                         bounds);
             }
 
-            // The first pass builds the model; each later pass only appends the equalities of the
-            // levels proven since, which yields the model a fresh build would.
+            // Reuse the model and append equalities for newly proven levels between passes.
             var built = context is null
                 ? BuildModel(problem, new ModelIndex(problem), fixedBounds)
                 : ExtendModel(context, fixedBounds, boundsInModel);
@@ -245,8 +244,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             model.Add(LinearExpr.Sum(requestOptions.Select(option => literals[option])) <= 1);
         }
 
-        // G2 coupling, added only when relocation options exist: a rider's donors and
-        // receivers are selected together, and at most one rider moves.
+        // Add the donor/receiver pairing and one-move cap only when relocation options exist.
         if (index.HasRelocation)
         {
             foreach (var (donors, receivers) in index.RelocationRiders)
@@ -297,8 +295,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
         IReadOnlyList<ObjectiveSolveBound> fixedBounds,
         int boundsInModel)
     {
-        // CpModel.ClearObjective is not public in this package; clearing both proto fields is
-        // what it does, and the model-identity tests check the result byte for byte.
+        // Clear both objective proto fields to match ClearObjective in this OR-Tools version.
         context.Model.Model.Objective = null;
         context.Model.Model.FloatingPointObjective = null;
 
@@ -333,8 +330,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                 var option = options[optionIndex];
                 Append(byVehicle, option.VehicleId, optionIndex);
 
-                // Request identifiers are unique within an option (problem validation), so an
-                // option enters each of its requests' lists once, as Contains selected it once.
+                // Model validation gives each request at most one occurrence per option.
                 foreach (var request in option.RequestIds)
                 {
                     Append(byRequest, request, optionIndex);
@@ -403,8 +399,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             where TKey : notnull =>
             lists.TryGetValue(key, out var list) ? list.ToArray() : [];
 
-        // The largest sum a selection (one option per vehicle) can reach on the level, or null
-        // when it can leave the canonical range.
+        // Bound the total over one option per vehicle. Return null outside the canonical range.
         private static long? ObjectiveUpperBound(
             CandidateSelectionProblem problem,
             IReadOnlyList<int[]> vehicleOptions,
@@ -533,8 +528,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
     }
 
     /// <summary>
-    /// A built model and its objective expressions. A level's expression (the weighted sum of its
-    /// contributions) is created on first use and never enters the model by itself.
+    /// CP-SAT model with lazily built objective expressions. A pass attaches only its current objective.
     /// </summary>
     internal sealed class ModelContext(
         CpModel model,

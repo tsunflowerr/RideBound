@@ -161,10 +161,7 @@ public sealed class CommitmentLedger
     public IReadOnlyDictionary<RequestId, RiderCommitmentHistory> Histories =>
         _histories;
 
-    /// <summary>
-    /// ADR-089 GĐ4: Shadow Control class of every rider with a promise, frozen at its first
-    /// promise; empty unless a shadow-allocated policy runs (then the canonical state is as before).
-    /// </summary>
+    /// <summary>Shadow classes are fixed at first promise. The map stays empty when Shadow is disabled (ADR-089).</summary>
     public IReadOnlyDictionary<RequestId, ShadowAllocation> ShadowAllocations =>
         _shadowAllocations;
 
@@ -343,8 +340,7 @@ public sealed class CommitmentLedger
                 _shadowAllocations));
     }
 
-    // Every entry enters the ledger through OpenInitial or AppendRevision, which add its
-    // publication identifier here, so this is the set of every entry's identifier.
+    // Both append paths register the publication ID when they add an entry.
     private bool ContainsPublication(string publicationId) =>
         _publicationIds.Contains(publicationId);
 

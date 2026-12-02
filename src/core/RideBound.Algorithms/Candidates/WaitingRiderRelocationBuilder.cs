@@ -159,10 +159,7 @@ public sealed class WaitingRiderRelocationBuilder
         throw new InvalidOperationException("An eligible rider must have both stops in the mutable suffix.");
     }
 
-    /// <summary>
-    /// True when the rider has no stop left in the frozen prefix and exactly one pickup and one drop-off in the mutable
-    /// suffix, so the whole pair can be taken out.
-    /// </summary>
+    /// <summary>Requires one mutable pickup and drop-off for the rider and no frozen stop.</summary>
     private static bool HasExactMutablePair(
         RoutePlan route,
         RequestId requestId)

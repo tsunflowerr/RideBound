@@ -70,8 +70,7 @@ public sealed class HardVectorCandidateAssessor
             var pruned = set.PrunedCandidates.ToList();
             var hardPruned = new List<CandidatePruneWitness>();
 
-            // G2 candidates are half of a move; they are assessed as pairs after this loop.
-            // Without G2 this is every candidate.
+            // Assess relocation halves together after the ordinary candidates.
             foreach (var candidate in set.Candidates
                          .Where(value => value.RelocationRole is null)
                          .OrderBy(

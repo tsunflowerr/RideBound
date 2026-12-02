@@ -5,8 +5,7 @@ namespace RideBound.Application.Promises;
 public sealed class PromiseDeltaCalculator
 {
     /// <summary>
-    /// The three deltas of one rider: exogenous (previous promise to kept route), decision-induced (kept route to
-    /// candidate) and visible (previous promise to candidate).
+    /// Computes exogenous (previous to kept), decision (kept to candidate), and visible (previous to candidate) deltas.
     /// </summary>
     public ThreeWayPromiseDelta Calculate(
         PublishedPromise previous,

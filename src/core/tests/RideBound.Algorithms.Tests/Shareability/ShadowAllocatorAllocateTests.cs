@@ -11,9 +11,7 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Shareability;
 
-/// <summary>
-/// Verifies the committed score on a four-node route against an independently built context and the ebca912 goldens.
-/// </summary>
+/// <summary>Checks a four-node score against an independent context and the ebca912 goldens.</summary>
 public sealed class ShadowAllocatorAllocateTests
 {
     private const long Now = 890_000;
@@ -179,9 +177,8 @@ public sealed class ShadowAllocatorAllocateTests
         var times = new RouteScheduleProjector()
             .Project(state.Run, vehicle, vehicle.Route, state.TravelTimes!, now)
             .Schedule!.Stops.Select(stop => (double)stop.ServiceStartTime.Milliseconds).ToArray();
-        // Pickups of promised riders have no headroom; the opened rider's drop has its physical headroom; the
-        // earlier rider's drop is capped by its remaining allowance (0 when guaranteed, slack * 1000 permille
-        // when allowed, minus the 0 ms it has spent).
+        // Promised pickups have zero headroom. The new drop keeps physical headroom.
+        // The earlier drop is also capped by its remaining allowance (zero if guaranteed).
         var allowance = coRiderClass == ShadowAllocationClass.Guaranteed
             ? 0
             : CommitmentPolicy.SlackProportionalLimit(firstPromise, new Duration(MaxRide), 1000);

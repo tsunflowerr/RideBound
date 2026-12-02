@@ -245,13 +245,11 @@ public sealed class CommitmentDecisionValidator
     {
         if (request.Lifecycle == RequestLifecycle.Accepted)
         {
-            // The assignment is still a provisional booking offer. It is
-            // physically validated but deliberately has no rider promise.
+            // A provisional offer is physically validated before it gets a rider promise.
             return null;
         }
 
-        // The first promise opens when the booking is confirmed: the rider was
-        // accepted before this batch and is now waiting or onboard.
+        // Confirmation opens the first promise even if the rider also boards in this batch.
         var opensAtBooking = request.Lifecycle is RequestLifecycle.WaitingPickup
                 or RequestLifecycle.Onboard
             && context.BeforeEventState.Run.Requests.TryGetValue(
@@ -355,9 +353,7 @@ public sealed class CommitmentDecisionValidator
             return ProjectionFailure(exogenousProjection.Failure!, request);
         }
 
-        // Only a deadline or a slack-proportional budget reads the initial promise, so
-        // without one this path is unchanged. The ledger can only be opened by an initial
-        // promise, so a different first entry is a broken invariant, not a rejectable candidate.
+        // Deadline and slack-based policies need the first ledger entry as an anchor.
         PromiseProjection? anchor = null;
 
         if (policy.ReadsInitialPromise)
@@ -373,8 +369,7 @@ public sealed class CommitmentDecisionValidator
             anchor = initialEntry.PublishedPromise.Projection;
         }
 
-        // ADR-089 GĐ4: under Shadow Control the rider's class, frozen at its first promise,
-        // scales its slack-proportional budget or deadline.
+        // The first-promise Shadow class scales the slack-based budget or deadline (ADR-089).
         var shadowAllocation = policy.DropEtaShadowAllocation
             ? ledger.ShadowAllocationOf(request.Id)
             : null;
@@ -588,8 +583,6 @@ public sealed class CommitmentDecisionValidator
 
             var current = pair.Value;
 
-            // A pending request keeps its definition; it may stay pending, be accepted on a
-            // vehicle or be rejected.
             if (current.Lifecycle == RequestLifecycle.Pending)
             {
                 if (!HasSameRequestDefinition(current, proposed)

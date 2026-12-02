@@ -20,9 +20,7 @@ internal static class CandidateIdentity
     private static readonly byte[] SearchNodeDomain =
         "RideBound.CandidateSearchNode.v1\0"u8.ToArray();
 
-    // Framed identity payloads are dominated by 64-hex stop and request IDs.
-    // Sizing the writer up front removes the doubling reallocation chain from a
-    // path that runs once per generated candidate and once per search node.
+    // Pre-size for 64-character IDs to avoid buffer growth for every candidate and search node.
     private const int FrameEstimate = 96;
     private const int StopEstimate = 5 * FrameEstimate;
 

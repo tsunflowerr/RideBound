@@ -448,9 +448,7 @@ public sealed class PhysicalPlanValidator
 
         if (observed is not null)
         {
-            // Probe pass: the route is the one already in force, so a missed
-            // window here is exogenous. Record it and keep going rather than
-            // deleting the safety no-op.
+            // Record exogenous breaches on the active route so the safety no-op stays available.
             if (time.Milliseconds > request.LatestPickup.Milliseconds)
             {
                 observed.Add(
@@ -582,8 +580,7 @@ public sealed class PhysicalPlanValidator
 
         var rideTime = time.Milliseconds - pickupTime.Value.Milliseconds;
 
-        // A negative ride time is a precedence defect, not traffic, and is never
-        // relaxed or observed.
+        // Negative ride time is a precedence violation and stays strict.
         if (rideTime < 0)
         {
             return Fail(
@@ -686,10 +683,7 @@ public sealed class PhysicalPlanValidator
         return RequestResolution.Success(request);
     }
 
-    /// <summary>
-    /// True only for the declared relocation itself: the waiting rider, still assigned to the
-    /// declared donor in the validated state, carried by the declared receiver.
-    /// </summary>
+    /// <summary>Matches the declared waiting rider, its current donor assignment and the receiving vehicle.</summary>
     private static bool IsDeclaredRelocation(
         WaitingRiderRelocation? relocation,
         RideRequest request,

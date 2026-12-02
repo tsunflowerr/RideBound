@@ -329,9 +329,7 @@ public sealed partial class InsertionCandidateGenerator
                  dropIndex <= baseStops.Count + 1;
                  dropIndex++)
             {
-                // Write the child suffix straight into its final array. The old
-                // form built an intermediate list per pickup slot and copied it
-                // again per drop slot, so every child paid three O(k) copies.
+                // Build each suffix in its final array to avoid copying an intermediate pickup list.
                 var withPair = new RouteStop[baseStops.Count + 2];
                 var source = 0;
 

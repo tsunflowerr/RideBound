@@ -67,8 +67,7 @@ public sealed class ServiceQualityAllowance
                 ? _maxRideTimeMs
                 : _latestPickupMs;
 
-            // A repeated request/dimension pair keeps the tightest bound so a
-            // duplicate observation can never widen the relaxation.
+            // For duplicate request/dimension pairs, retain the tightest allowance.
             target[breach.RequestId] =
                 target.TryGetValue(breach.RequestId, out var existing)
                     ? Math.Min(existing, breach.ExogenousMilliseconds)
@@ -85,22 +84,13 @@ public sealed class ServiceQualityAllowance
                 .Order(StringComparer.Ordinal));
     }
 
-    /// <summary>
-    /// No relaxation: every service-quality bound is the published contractual
-    /// one. This is the behaviour of every call site that does not probe.
-    /// </summary>
+    /// <summary>Uses the published contractual bounds when no active-route probe supplies an allowance.</summary>
     public static ServiceQualityAllowance Strict { get; } = new(NoBreaches);
 
-    /// <summary>
-    /// The exogenous breaches this relaxation was derived from, ordered by
-    /// request then dimension. Empty for <see cref="Strict"/>.
-    /// </summary>
+    /// <summary>Observed exogenous breaches, ordered by request then dimension. Empty for strict validation.</summary>
     public IReadOnlyList<ServiceQualityBreach> Breaches { get; }
 
-    /// <summary>
-    /// Process-local identity used to keep memoized schedule artifacts from
-    /// crossing two different relaxations. Not a published identity.
-    /// </summary>
+    /// <summary>Process-local key that keeps cached schedules separate for different allowances.</summary>
     public string Digest { get; }
 
     public static ServiceQualityAllowance FromBreaches(
@@ -122,10 +112,7 @@ public sealed class ServiceQualityAllowance
             ? Math.Max(contractualMilliseconds, relaxed)
             : contractualMilliseconds;
 
-    /// <summary>
-    /// The admissible latest pickup for <paramref name="requestId"/>, under the
-    /// same two-sided rule as <see cref="MaxRideTimeBound"/>.
-    /// </summary>
+    /// <summary>Returns the greater of the contractual pickup deadline and any observed allowance.</summary>
     public long LatestPickupBound(RequestId requestId, long contractualMilliseconds) =>
         _latestPickupMs.TryGetValue(requestId, out var relaxed)
             ? Math.Max(contractualMilliseconds, relaxed)

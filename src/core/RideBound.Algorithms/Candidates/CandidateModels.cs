@@ -52,10 +52,7 @@ public sealed record VehicleCandidateSet(
 
 public sealed record VehicleCandidateLoss(long ExplorationWorkUnits);
 
-/// <summary>
-/// G2 accounting for one donor vehicle with at least one eligible waiting rider. Kept apart
-/// from <see cref="VehicleCandidateLoss"/>, whose meaning stays that of the ordinary search.
-/// </summary>
+/// <summary>Counts G2 search losses per eligible donor, separately from ordinary candidate losses.</summary>
 public sealed record RelocationCandidateLoss(VehicleId DonorVehicleId, long WorkUnits);
 
 /// <summary>

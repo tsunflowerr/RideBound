@@ -5,9 +5,7 @@ using RideBound.Contracts.Serialization;
 
 namespace RideBound.Runner.StateAudit;
 
-/// <summary>
-/// Writes canonical JSON v1 directly. Member names must be unescaped ASCII in ordinal order.
-/// </summary>
+/// <summary>Writes canonical JSON v1 with unescaped ASCII keys in ordinal order.</summary>
 internal sealed class CanonicalBuffer
 {
     private byte[] _buffer;

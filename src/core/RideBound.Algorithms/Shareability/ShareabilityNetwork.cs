@@ -54,13 +54,10 @@ public sealed class ShareabilityNetwork
     /// <summary>Zone index of a network node.</summary>
     public int ZoneOf(int node) => ZoneIndex[node];
 
-    /// <param name="nodeCount">Number of nodes N.</param>
-    /// <param name="distances">N*N free-flow seconds, row-major from -> to.</param>
-    /// <param name="csrStart">N+1 offsets of each node's out-edges.</param>
-    /// <param name="csrTo">Edge heads in CSR order.</param>
-    /// <param name="csrWeight">Positive integer edge weights (seconds) in CSR order.</param>
-    /// <param name="zoneIndex">Zone index 0..zoneCount-1 of every node.</param>
-    /// <param name="zoneCount">Number of zones; every zone must hold at least one node.</param>
+    /// <param name="distances">Row-major N-by-N free-flow matrix in seconds.</param>
+    /// <param name="csrStart">N+1 outgoing-edge offsets in the CSR arrays.</param>
+    /// <param name="csrWeight">Positive edge weights in seconds, in CSR order.</param>
+    /// <param name="zoneIndex">Zero-based zone for each node. Every zone must contain a node.</param>
     public static ShareabilityNetwork Create(
         int nodeCount,
         ushort[] distances,

@@ -18,10 +18,7 @@ public sealed record SolverBackedRidePoolingPolicyOptions
     public DeterministicCandidateSelectionExecutionBudget ExecutionBudget { get; }
 }
 
-/// <summary>
-/// The proposed fleet decision and the validator's corresponding state and
-/// promise publications. The caller controls when to publish the result.
-/// </summary>
+/// <summary>Proposed fleet decision with validated state and publications. The caller controls publication.</summary>
 public sealed record SolverBackedPolicyDecision(
     RollingCostDecision Decision,
     CommitmentDecisionValidationResult CommitmentValidation);

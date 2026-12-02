@@ -7,10 +7,7 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Candidates;
 
-/// <summary>
-/// Receiver ranking covers equal travel times, edge endpoints and missing directed arcs.
-/// After applying the cap, targets are returned in ordinal vehicle ID order.
-/// </summary>
+/// <summary>Capped selection covers edge endpoints, travel ties and missing arcs. Returned IDs are ordinal.</summary>
 public sealed class WaitingRiderRelocationTargetsTests
 {
     private const string AllOthers =

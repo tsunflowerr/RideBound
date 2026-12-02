@@ -162,10 +162,7 @@ public sealed record RideRequest
             ? Success(RequestLifecycle.WaitingPickup, AssignedVehicleId)
             : InvalidTransition(RequestLifecycle.WaitingPickup);
 
-    /// <summary>
-    /// Moves a confirmed waiting rider to another vehicle (waiting-rider relocation). An
-    /// offered, onboard or terminal rider never moves, and the lifecycle is unchanged.
-    /// </summary>
+    /// <summary>Changes the assigned vehicle of a confirmed waiting rider while keeping its lifecycle state.</summary>
     public DomainResult<RideRequest> ReassignWaiting(VehicleId receiverVehicleId)
     {
         if (Lifecycle != RequestLifecycle.WaitingPickup)

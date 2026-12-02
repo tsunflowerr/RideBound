@@ -180,8 +180,7 @@ public static class ShadowAllocationConfiguration
             ? result
             : throw new InvalidDataException($"shadowAllocation.{name} must be a non-negative integer.");
 
-    // intervalMs and binMs divide time into rate intervals and factor bins (the emulator's 600 s and
-    // 900 s). A floor of a minute keeps them away from zero and from millions of empty intervals.
+    // A one-minute floor keeps rate intervals and factor bins from becoming too fine.
     private static long AtLeastAMinute(JsonElement element, string name) =>
         Integer(element, name) is >= 60_000 and var result
             ? result

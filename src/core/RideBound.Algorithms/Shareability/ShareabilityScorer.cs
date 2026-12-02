@@ -1,20 +1,17 @@
 namespace RideBound.Algorithms.Shareability;
 
-/// <summary>One stop of the vehicle route at the rider's first promise.</summary>
-/// <param name="Node">Local (cell) node.</param>
-/// <param name="IsPickup">Pickup (true) or drop (false).</param>
-/// <param name="ProjectedTime">Projected service time T (ms).</param>
-/// <param name="Headroom">Headroom h of the stop (ms), C_v(s_i) of Eq. 3-4.</param>
-/// <param name="Party">Riders boarding or alighting.</param>
+/// <summary>Vehicle stop at the rider's first promise.</summary>
+/// <param name="Node">Local node index.</param>
+/// <param name="ProjectedTime">Projected service time in milliseconds.</param>
+/// <param name="Headroom">Stop headroom in milliseconds, C_v(s_i) in Eqs. 3–4.</param>
+/// <param name="Party">Number of riders boarding or alighting.</param>
 public sealed record ShareabilityStop(int Node, bool IsPickup, double ProjectedTime, double Headroom, int Party);
 
 /// <summary>The arc the vehicle is driving: its start node (local) and progress in permille (1..999).</summary>
 public sealed record ShareabilityArc(int From, int Permille);
 
-/// <summary>
-/// Context of one score: the vehicle and its route when the target rider is first promised.
-/// A pickup index of -1 means the target already boarded in the same event batch.
-/// </summary>
+/// <summary>Vehicle and route at the target rider's first promise.</summary>
+/// <param name="PickupIndex">Use -1 if the rider boarded in the same event batch.</param>
 public sealed record ShareabilityContext(
     double EvaluationTime,
     int Bin,
@@ -163,10 +160,7 @@ public sealed class ShareabilityScorer
         return low;
     }
 
-    /// <summary>
-    /// Scores the target rider of the context in four steps: main nodes, section shadows, the instants on the rest
-    /// of the current arc, then the instants of every section up to the target's drop.
-    /// </summary>
+    /// <summary>Integrates shareability from the current arc through the rider's drop-off.</summary>
     public ShareabilityScore Score(ShareabilityContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -209,10 +203,7 @@ public sealed class ShareabilityScorer
             arcInstants);
     }
 
-    /// <summary>
-    /// Main nodes of a route: Node, Arrival, Departure and FirstStop (-1 for the vehicle start) per main node, and
-    /// the main nodes PickupMain (kP) and DropMain (kK) of the target's pickup and drop.
-    /// </summary>
+    /// <summary>Main nodes and the rider's pickup/drop indices. FirstStop == -1 marks the vehicle start.</summary>
     private sealed record MainNodes(
         List<int> Node,
         List<double> Arrival,
@@ -606,8 +597,7 @@ public sealed class ShareabilityScorer
     }
 
     /// <summary>
-    /// Running integral of S(t) over the instants: each instant adds S(t) * (t - previous instant) / 1000 to the
-    /// waiting part (up to the target's pickup main node) or to the driving part.
+    /// Integrates S(t) as S(t) times elapsed seconds. The waiting integral includes the pickup main node.
     /// </summary>
     private sealed class Integral
     {

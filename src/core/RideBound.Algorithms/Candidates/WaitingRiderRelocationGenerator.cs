@@ -140,9 +140,7 @@ public sealed partial class InsertionCandidateGenerator
         WaitingRiderRelocation Relocation,
         IReadOnlyList<RouteStop> Suffix);
 
-    /// <summary>
-    /// G2 output, kept per vehicle until it is appended to the ordinary sets after retention.
-    /// </summary>
+    /// <summary>G2 results are appended per vehicle after ordinary candidate retention.</summary>
     private sealed class RelocationGenerationResult
     {
         private readonly Dictionary<VehicleId, List<InsertionCandidate>> _candidates = [];

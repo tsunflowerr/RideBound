@@ -122,8 +122,7 @@ public sealed class CommitmentPolicy
                 "A slack-proportional deadline must be 1 to 1000 permille.");
         }
 
-        // The slack-proportional budget is the drop_eta_total_ms hard limit of each rider, so a
-        // fixed hard limit on the same dimension would leave two limits for one ledger value.
+        // A slack-based rider budget already defines the hard limit on this dimension.
         if (dropEtaBudgetSlackPermille is not null
             && materialized.Single(value => value.Dimension == CommitmentDimension.DropEtaTotalMs)
                 .HardLimit is not null)
@@ -133,9 +132,7 @@ public sealed class CommitmentPolicy
                 nameof(dropEtaBudgetSlackPermille));
         }
 
-        // Relocation lifts the vehicle lock of a waiting rider. A final-confirmation vehicle
-        // lock, or a zero switch limit while waiting, would forbid every move and leave the
-        // flag silently inert, so both are rejected.
+        // Relocation requires no final-confirmation vehicle lock and a positive or unbounded switch limit.
         if (waitingRiderRelocation
             && (finalConfirmationLocks & PromiseLock.Vehicle) != 0)
         {
@@ -177,9 +174,7 @@ public sealed class CommitmentPolicy
         (budgetSlackPermille == 1000 && deadlineSlackPermille is null)
         || (deadlineSlackPermille == 1000 && budgetSlackPermille is null);
 
-    /// <summary>
-    /// First-promise ride-time slack scaled by permille and rounded away from zero (Elmi et al.).
-    /// </summary>
+    /// <summary>Scales first-promise ride slack in permille, rounding away from zero (Elmi et al.).</summary>
     public static long SlackProportionalLimit(
         PromiseProjection initialPromise,
         Duration maximumRideTime,

@@ -327,8 +327,7 @@ public sealed class EventReducerTests
     [Fact]
     public void A_late_boarding_is_recorded_as_a_fact()
     {
-        // Window [1000, 2000] ms; the rider boards at 2500 ms. The rider is onboard, the window
-        // is unchanged, and the 500 ms gap is one separate record.
+        // Boarding at 2500 ms keeps the original 2000 ms deadline and records a separate 500 ms breach.
         var (state, batch) = BoardingAt(2_500);
 
         var recorded = new EventReducer(recordLatePickups: true).Reduce(state, batch);
@@ -373,10 +372,7 @@ public sealed class EventReducerTests
         Assert.Equal(RequestFailureCodes.PickupTimeOutsideWindow, result.Witness!.Code);
     }
 
-    /// <summary>
-    /// An accepted rider on a two-stop route, then one batch that confirms the booking and
-    /// boards the rider at <paramref name="boardAt"/>.
-    /// </summary>
+    /// <summary>One batch confirms a rider's booking and boards them at the supplied time.</summary>
     private static (OnlineState State, InternalEventBatch Batch) BoardingAt(
         long boardAt,
         long bookingAt = 1_000)

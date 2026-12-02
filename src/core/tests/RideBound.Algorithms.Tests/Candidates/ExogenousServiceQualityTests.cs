@@ -78,10 +78,8 @@ public sealed class ExogenousServiceQualityTests
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var vehicle = Assert.Single(result.VehicleCandidates!);
 
-        // Relief reaches the safety no-op and nothing else. A changed
-        // candidate carrying the breached incumbent is pruned against the
-        // published 150 ms bound, not the 5,000 ms the traffic already caused —
-        // so RideBound never proposes a plan the simulator would reject.
+        // Changed routes still use the 150 ms contractual limit.
+        // Only the safety no-op can retain the observed 5,000 ms wait.
         var pruned = vehicle.PrunedCandidates
             .Where(value => value.Code == PhysicalViolationCodes.MaxRideTime)
             .ToArray();
@@ -110,10 +108,7 @@ public sealed class ExogenousServiceQualityTests
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var vehicle = Assert.Single(result.VehicleCandidates!);
 
-        // Once the active route is in breach, no changed plan can honour the
-        // contract for the incumbent, so the vehicle rides out its current
-        // route. That is a real service cost and it must not be hidden: the run
-        // continues, the pending request simply is not inserted here.
+        // Keeping the breached route lets the run continue, but this vehicle cannot insert the pending request.
         Assert.All(vehicle.Candidates, value => Assert.True(value.IsNoOp));
     }
 

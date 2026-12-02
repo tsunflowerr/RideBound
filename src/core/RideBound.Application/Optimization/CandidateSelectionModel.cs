@@ -9,10 +9,7 @@ public enum CandidateSelectionObjectiveSense
     Maximize,
 }
 
-/// <summary>
-/// One lexicographic level. Its value for a selection is the sum of the selected options'
-/// contributions.
-/// </summary>
+/// <summary>One lexicographic objective level, summed across the selected options.</summary>
 public sealed record CandidateSelectionObjectiveLevel(
     string Name,
     CandidateSelectionObjectiveSense Sense);

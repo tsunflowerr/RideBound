@@ -9,10 +9,7 @@ public sealed record WaitingRiderRelocation(
     VehicleId DonorVehicleId,
     VehicleId ReceiverVehicleId)
 {
-    /// <summary>
-    /// The relocation that turns <paramref name="current"/> into <paramref name="proposed"/>:
-    /// both waiting, on different vehicles, and equal in everything else. Null otherwise.
-    /// </summary>
+    /// <summary>Returns a relocation when the waiting request differs only by vehicle assignment.</summary>
     public static WaitingRiderRelocation? FromChange(RideRequest current, RideRequest proposed)
     {
         ArgumentNullException.ThrowIfNull(current);

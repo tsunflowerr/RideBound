@@ -158,10 +158,7 @@ public sealed class WaitingRiderRelocationValidatorTests
         new(new StopId("drop" + suffix), ApplicationTestData.NodeTwo, RouteStopKind.DropOff, requestId, new Duration(0)),
     ];
 
-    /// <summary>
-    /// The decision at <see cref="Now"/>: every rider waits on v-1 with its first promise open,
-    /// v-2 is empty; the candidate state equals the reduced state.
-    /// </summary>
+    /// <summary>All riders wait on v-1 with open first promises. The candidate keeps the reduced state.</summary>
     private static CommitmentValidationContext Decision(CommitmentPolicy policy, RideRequest? second = null)
     {
         var request = ApplicationTestData.Request();

@@ -67,8 +67,7 @@ public sealed class CandidateSelectionSolution
                 "requestId");
         }
 
-        // G2: a rider leaves one vehicle exactly when it joins another, and at most one rider
-        // moves per decision. Both sets are empty without relocation options.
+        // A move pairs one donor with one receiver for the same rider. At most one rider moves.
         var movedOut = selected
             .Where(option => option.RelocationOut is not null)
             .Select(option => option.RelocationOut!.Value)
@@ -137,10 +136,7 @@ public sealed class CandidateSelectionSolution
 
 public static class LexicographicObjectiveComparer
 {
-    /// <summary>
-    /// Returns a negative value when the left vector is preferred, following
-    /// normal comparer ordering while respecting each level's objective sense.
-    /// </summary>
+    /// <summary>Compares vectors by level and objective sense. A negative result favors the left vector.</summary>
     public static int Compare(
         IReadOnlyList<long> left,
         IReadOnlyList<long> right,

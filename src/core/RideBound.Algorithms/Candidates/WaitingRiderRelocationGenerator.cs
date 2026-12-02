@@ -6,11 +6,6 @@ using RideBound.Domain.Validation;
 
 namespace RideBound.Algorithms.Candidates;
 
-/// <summary>
-/// The G2 part of <see cref="InsertionCandidateGenerator"/> (waiting-rider relocation): candidates
-/// that move a waiting rider from its vehicle (the donor) to another vehicle (a receiver).
-/// <see cref="WaitingRiderRelocationBuilder"/> builds their routes.
-/// </summary>
 public sealed partial class InsertionCandidateGenerator
 {
     // Require a feasible donor-only route and at least one feasible receiver

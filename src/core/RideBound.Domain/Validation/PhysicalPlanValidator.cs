@@ -6,17 +6,8 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Domain.Validation;
 
-/// <param name="ServiceQuality">
-/// Relaxation of the service-quality dimensions for this vehicle, obtained from
-/// <see cref="PhysicalPlanValidator.ProbeServiceQuality"/>. <c>null</c> means the
-/// published contractual bounds apply unchanged, which is the behaviour of every
-/// call site that does not probe.
-/// </param>
-/// <param name="Relocation">
-/// The one waiting rider this decision moves between vehicles (G2). The receiver may then
-/// carry the donor's rider and the donor must drop it; <c>null</c> keeps every accepted rider
-/// on its vehicle, which is the behaviour of every call site without relocation.
-/// </param>
+/// <param name="ServiceQuality">Allowances from the kept-route probe. Null uses contractual bounds.</param>
+/// <param name="Relocation">The single rider the donor and receiver may exchange. Null keeps assignments fixed.</param>
 public sealed record PhysicalValidationContext(
     RideBoundRun State,
     VehicleId VehicleId,
@@ -61,14 +52,8 @@ public sealed class PhysicalPlanValidator
         Validate(context, observed: null);
 
     /// <summary>
-    /// Projects a vehicle's <em>unchanged</em> active route under the current
-    /// travel snapshot and reports every service-quality deadline it no longer
-    /// meets. Nothing here is a decision: the route is the one already in force,
-    /// so a breach it produces is exogenous by construction (ADR-045).
-    ///
-    /// <para>Structural violations are not relaxed. If the active route fails
-    /// one, the probe fails closed and the caller must keep treating it as a
-    /// defect.</para>
+    /// Probes the unchanged active route for traffic-induced service breaches (ADR-045).
+    /// A structural violation fails the probe.
     /// </summary>
     public ServiceQualityProbeResult ProbeServiceQuality(
         RideBoundRun state,
@@ -106,17 +91,9 @@ public sealed class PhysicalPlanValidator
     }
 
     /// <summary>
-    /// Validates a candidate route under the vehicle's own exogenous relief
-    /// (ADR-045): the probe is derived from the unchanged active route, so the
-    /// relaxation admits exactly the deadlines traffic has already broken and
-    /// nothing the candidate breaks itself. Call sites that re-check a route the
-    /// generator produced must use this, otherwise a candidate the generator
-    /// legitimately kept would be rejected downstream.
+    /// Rechecks a route with allowances derived from the vehicle’s active route (ADR-045).
+    /// A relocated rider gets no allowance on the receiver.
     /// </summary>
-    /// <param name="relocation">
-    /// The decision's waiting-rider relocation, if any. The relief still comes from this
-    /// vehicle's own active route, so a rider moved onto a receiver gets none there.
-    /// </param>
     public PhysicalValidationResult ValidateWithExogenousRelief(
         RideBoundRun state,
         VehicleId vehicleId,

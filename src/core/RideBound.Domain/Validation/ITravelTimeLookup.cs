@@ -10,11 +10,8 @@ public interface ITravelTimeLookup
         out Duration travelTime);
 
     /// <summary>
-    /// Arrival at the end of a leg that takes <paramref name="travelTime"/> under this lookup,
-    /// started at <paramref name="departure"/>, for a plan evaluated at
-    /// <paramref name="evaluationTime"/>. The default holds the snapshot flat:
-    /// departure + travelTime. A planning forecast (<see cref="TravelTimeForecast"/>)
-    /// integrates the leg over its time-of-day profile instead.
+    /// Returns the arrival time. The default adds travel time to departure.
+    /// <see cref="TravelTimeForecast"/> can integrate the leg across time-of-day bins.
     /// </summary>
     SimTime Arrive(
         SimTime evaluationTime,

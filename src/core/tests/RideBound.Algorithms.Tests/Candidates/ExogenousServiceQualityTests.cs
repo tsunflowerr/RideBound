@@ -12,14 +12,7 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Candidates;
 
-/// <summary>
-/// Worsening travel can push an already committed route past a
-/// service-quality deadline. If that pruned the safety no-op, the vehicle would
-/// be left with zero candidates and the run would stop. These tests pin the
-/// rule that applies instead:
-/// the no-op survives, the breach is reported, and no candidate is allowed to
-/// hide its own damage behind it.
-/// </summary>
+/// <summary>Traffic breaches leave the safety no-op available while changed candidates must meet the contract.</summary>
 public sealed class ExogenousServiceQualityTests
 {
     private static readonly RequestId Incumbent = new("request-1");
@@ -136,11 +129,6 @@ public sealed class ExogenousServiceQualityTests
         Assert.Same(state.Run, decision.ProposedState.Run);
     }
 
-    /// <summary>
-    /// One vehicle carrying one accepted, not-yet-picked-up request, under a
-    /// travel snapshot whose <c>node-1 -&gt; node-2</c> leg has become far
-    /// slower than the ride time the request was accepted under.
-    /// </summary>
     private static OnlineState CommittedState(
         long maxRideTime = 150,
         bool withPendingRequest = false)

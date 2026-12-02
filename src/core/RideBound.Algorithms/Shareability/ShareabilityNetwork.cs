@@ -1,11 +1,8 @@
 namespace RideBound.Algorithms.Shareability;
 
 /// <summary>
-/// Free-flow network of the time-integrated shareability score of Elmi, Moylan, Alonso-Mora
-/// and Fielbaum (2026), as the comparison emulator defines it
-/// (legacy network.js): all-pairs free-flow seconds D (row-major from -> to, closed integer APSP),
-/// its transpose, the directed edge list in CSR form for shortest-path reconstruction, and
-/// the zone of every node. Pure data: no map provider, no file format.
+/// Free-flow network for the Elmi et al. (2026) shareability score.
+/// Stores row-major all-pairs travel seconds, directed CSR edges and node zones.
 /// </summary>
 public sealed class ShareabilityNetwork
 {
@@ -152,10 +149,8 @@ public sealed class ShareabilityNetwork
     }
 
     /// <summary>
-    /// One shortest free-flow path a -> b: a greedy step to the out-neighbour u with
-    /// w(cur, u) + D[u][b] == D[cur][b], the smallest u on ties (sscore.js pathOf).
-    /// Exact for integer weights and the closed integer APSP. The edge sum is checked
-    /// against D. Cached; the cache never changes a result.
+    /// Reconstructs a shortest free-flow path from the closed distance matrix.
+    /// Equal-cost successors are resolved by node index, matching sscore.js.
     /// </summary>
     internal int[] PathOf(int a, int b)
     {

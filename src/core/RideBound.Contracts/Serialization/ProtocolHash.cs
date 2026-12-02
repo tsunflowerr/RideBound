@@ -41,11 +41,7 @@ public static class ProtocolHash
             [canonicalInputState.ToArray()],
             canonicalDecision);
 
-    /// <summary>
-    /// The same decisionHash v1 as above, with canonicalInputState given as ordered byte
-    /// ranges whose concatenation is the canonical input. The hashed byte stream is
-    /// identical; the input is never materialized or copied.
-    /// </summary>
+    /// <summary>Hashes ordered canonical input fragments with the v1 decision domain.</summary>
     public static Sha256Hex CalculateDecisionHash(
         Sha256Hex previousDecisionHash,
         Sha256Hex manifestHash,
@@ -60,12 +56,7 @@ public static class ProtocolHash
             canonicalInputStateParts,
             canonicalDecision);
 
-    /// <summary>
-    /// ADR-089, light audit: the decision hash chains the previous decision, the manifest, the
-    /// event batch, the state identity (epoch, sequence, simulation time and the state hash field)
-    /// and the decision, but not the canonical online state, which is not hashed per decision in
-    /// this mode. Its own domain keeps it from being mistaken for a v1 hash.
-    /// </summary>
+    /// <summary>Chains the manifest, event batch, state identity and decision under the light audit domain (ADR-089).</summary>
     public static Sha256Hex CalculateDecisionHashLight(
         Sha256Hex previousDecisionHash,
         Sha256Hex manifestHash,

@@ -15,23 +15,15 @@ public sealed record CandidateSchedule(
     IReadOnlyList<ScheduledStop> Stops,
     long OperationalCost);
 
-/// <summary>
-/// The side of a waiting-rider relocation (G2) a candidate stands for: the donor route
-/// drops the rider, the receiver route carries it. Only a donor and a receiver of the
-/// same rider together form a move.
-/// </summary>
+/// <summary>A relocation pairs one donor and one receiver for the same rider.</summary>
 public enum RelocationRole
 {
     Donor,
     Receiver,
 }
 
-/// <param name="RelocatedRequestId">
-/// The waiting rider a G2 candidate moves; null for every ordinary candidate.
-/// </param>
-/// <param name="RelocationRole">
-/// Donor or receiver of that move; null exactly when <paramref name="RelocatedRequestId"/> is.
-/// </param>
+/// <param name="RelocatedRequestId">The moved rider, or null for regular candidates.</param>
+/// <param name="RelocationRole">The donor or receiver role, present only for a moved rider.</param>
 public sealed record InsertionCandidate(
     string CandidateId,
     VehicleId VehicleId,
@@ -67,12 +59,8 @@ public sealed record VehicleCandidateLoss(long ExplorationWorkUnits);
 public sealed record RelocationCandidateLoss(VehicleId DonorVehicleId, long WorkUnits);
 
 /// <summary>
-/// A service-quality deadline the vehicle's unchanged active route can no longer
-/// meet under the current travel snapshot. It is attributed to traffic,
-/// not to the decision about to be taken, and it never removes the safety no-op.
-/// <see cref="ExogenousMilliseconds"/> is the exact no-op observation. Every
-/// changed candidate stays strictly contractual; only the unchanged
-/// safety route may use this observation as its relaxed bound.
+/// A deadline already exceeded by the unchanged route under current travel times.
+/// Only the safety no-op may use the observed value as a relaxed bound.
 /// </summary>
 public sealed record ExogenousServiceQualityBreach(
     VehicleId VehicleId,
@@ -163,11 +151,7 @@ public sealed record CandidateGenerationOptions
 
 }
 
-/// <summary>
-/// G2 generation bounds. Every eligible waiting rider of a donor is considered. A null target cap
-/// means every other vehicle as a receiver; the k nearest targets are ranked by travel time from
-/// the vehicle's schedule start node to the rider's origin, ties by ordinal vehicle id.
-/// </summary>
+/// <summary>Bounds receiver selection for every eligible waiting rider. A null cap takes the entire fleet except the donor.</summary>
 public sealed record WaitingRiderRelocationGenerationOptions
 {
     public WaitingRiderRelocationGenerationOptions(int? maximumTargetVehicles = null)

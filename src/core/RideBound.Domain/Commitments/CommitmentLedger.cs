@@ -139,11 +139,8 @@ public sealed record CommitmentLedgerAppendResult
 }
 
 /// <remarks>
-/// ADR-089: the ledger is persistent. Each append shares the unchanged histories and keeps the
-/// set of every publication identifier, so an append no longer rebuilds the history map or scans
-/// every entry of every rider for a duplicate publication (on a Via job, 79,000 entries and about
-/// 27 appends per decision). The enumeration order of <see cref="Histories"/> was already
-/// unspecified (hash order of the request identifiers); every reader sorts or looks up by key.
+/// Appends share unchanged histories and use a set to detect duplicate publication IDs.
+/// Readers must sort histories explicitly when order matters.
 /// </remarks>
 public sealed class CommitmentLedger
 {

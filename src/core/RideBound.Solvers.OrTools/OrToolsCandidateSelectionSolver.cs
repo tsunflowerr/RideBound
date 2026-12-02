@@ -217,14 +217,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                 bounds);
     }
 
-    /// <summary>
-    /// Builds the model of one lexicographic pass. The model is the same, variable for variable
-    /// and constraint for constraint, as the archived builder's (the model-identity
-    /// tests compare the CP-SAT protos byte for byte): the lookups come from
-    /// <paramref name="index"/> instead of a scan of every option per vehicle, request and level,
-    /// and an objective is created only when a pass uses it, because creating an expression
-    /// does not change the model.
-    /// </summary>
+    /// <summary>Builds the archived CP-SAT model using indexed options and an objective only for the current pass.</summary>
     internal static BuildResult BuildModel(
         CandidateSelectionProblem problem,
         ModelIndex index,
@@ -298,11 +291,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             : BuildResult.Failure(validation);
     }
 
-    /// <summary>
-    /// Brings the previous pass's model to the next pass: clears the objective and appends the
-    /// equalities of the bounds proven since, in order. A fresh build adds the same equalities
-    /// after the same base constraints, so the model is identical.
-    /// </summary>
+    /// <summary>Clears the objective and appends proven objective equalities in priority order.</summary>
     internal static BuildResult ExtendModel(
         ModelContext context,
         IReadOnlyList<ObjectiveSolveBound> fixedBounds,
@@ -325,11 +314,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             : BuildResult.Failure(validation);
     }
 
-    /// <summary>
-    /// Per-problem lookups for <see cref="BuildModel"/>, computed once per solve. Every list keeps
-    /// option order, and vehicles, requests and relocation riders keep the order the archived
-    /// builder visited them in, so each constraint has the same terms in the same order.
-    /// </summary>
+    /// <summary>Indexes options once per solve and preserves the archived constraint and term order.</summary>
     internal sealed class ModelIndex
     {
         public ModelIndex(CandidateSelectionProblem problem)

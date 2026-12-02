@@ -30,11 +30,7 @@ public sealed record HardVectorCandidateAssessmentResult
         CommitmentAssessmentWitness witness) => new(null, witness);
 }
 
-/// <summary>
-/// Performs the C1 hard gate with the commitment validator.
-/// Raw candidates are never added or mutated; only validator-invalid candidates
-/// are removed.
-/// </summary>
+/// <summary>Filters candidates with the C1 commitment validator.</summary>
 public sealed class HardVectorCandidateAssessor
 {
     private readonly CommitmentDecisionValidator _validator = new();

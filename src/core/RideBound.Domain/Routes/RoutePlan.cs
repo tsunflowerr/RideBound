@@ -107,13 +107,7 @@ public sealed class RoutePlan
                 Array.AsReadOnly(mutable)));
     }
 
-    /// <summary>
-    /// Reports the first stop identifier that occurs more than once, in
-    /// first-occurrence order. That is exactly the key a
-    /// <c>GroupBy(...).FirstOrDefault(group =&gt; group.Count() &gt; 1)</c> would
-    /// select, but without allocating a grouping for a route that is rebuilt
-    /// once per explored candidate.
-    /// </summary>
+    /// <summary>Returns the earliest-occurring ID that is repeated.</summary>
     private static StopId? FindDuplicateStopId(
         RouteStop[] frozen,
         RouteStop[] mutable)

@@ -55,11 +55,7 @@ internal static class CandidateStateApplicator
         return DomainResult<RideBoundRun>.Success(run);
     }
 
-    /// <summary>
-    /// The pair state of one waiting-rider move: the donor route, then the receiver route, then
-    /// the atomic reassignment, then the donor's new requests in ordinal order (the apply order of
-    /// a selected move).
-    /// </summary>
+    /// <summary>Applies both routes, transfers the rider atomically, then accepts the donor’s new requests in ordinal order.</summary>
     public static DomainResult<RideBoundRun> ApplyRelocationPair(
         RideBoundRun reducedRun,
         InsertionCandidate donor,

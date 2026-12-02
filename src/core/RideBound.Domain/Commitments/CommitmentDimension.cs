@@ -1,10 +1,6 @@
 namespace RideBound.Domain.Commitments;
 
-/// <summary>
-/// The dimensions of a rider's commitment ledger. The drop ETA total is charged against the rider's budget B; the
-/// two stop switch counts have a hard limit of 0 in the final policies; the pickup ETA total and the vehicle switch
-/// count are recorded (the vehicle switch count has a hard limit of 0 in the insertion-only policies).
-/// </summary>
+/// <summary>The five dimensions tracked in a rider’s commitment ledger.</summary>
 public enum CommitmentDimension
 {
     PickupEtaTotalMs,

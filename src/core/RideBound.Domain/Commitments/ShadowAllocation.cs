@@ -1,9 +1,8 @@
 namespace RideBound.Domain.Commitments;
 
 /// <summary>
-/// Shadow Control class of a rider (Elmi, Moylan, Alonso-Mora and Fielbaum 2026), frozen at the
-/// rider's first published promise: a guaranteed rider keeps a zero drop allowance, an allowed
-/// rider gets its whole residual slack.
+/// Shadow class fixed at the first promise (Elmi et al., 2026). Guaranteed riders receive zero drop-off slack.
+/// Allowed riders receive their remaining slack.
 /// </summary>
 public enum ShadowAllocationClass
 {
@@ -11,11 +10,7 @@ public enum ShadowAllocationClass
     Allowed = 1,
 }
 
-/// <summary>
-/// The class of one rider and the shareability score it was decided from. The score is kept as
-/// the shortest round-trip decimal string of the IEEE double, because the canonical state holds
-/// integers and strings only.
-/// </summary>
+/// <summary>Stores the Shadow class and its score as a round-trip decimal string.</summary>
 public sealed record ShadowAllocation(ShadowAllocationClass Class, string Score)
 {
     public ShadowAllocationClass Class { get; } = Enum.IsDefined(Class)

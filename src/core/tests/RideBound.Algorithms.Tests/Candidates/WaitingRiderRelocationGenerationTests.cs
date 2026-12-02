@@ -234,11 +234,6 @@ public sealed class WaitingRiderRelocationGenerationTests
         Assert.Equal(ids.Length, ids.Distinct(StringComparer.Ordinal).Count());
     }
 
-    /// <summary>
-    /// w on vehicle-1 (accepted, and confirmed unless told otherwise); vehicle-2 idle at node-0,
-    /// optionally serving another accepted rider; optional extra vehicle, pending request and
-    /// second waiting rider on vehicle-1.
-    /// </summary>
     private static OnlineState Fixture(
         bool confirm = true,
         RideRequest? extraPending = null,

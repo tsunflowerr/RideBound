@@ -11,11 +11,7 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Application.Tests.Commitments;
 
-/// <summary>
-/// Waiting-rider relocation (G2) through the real validator and ledger. Two vehicles start at
-/// n-0; the rider waits on v-1 (pickup 1100 ms, drop 1200 ms). The candidate clears v-1 and puts
-/// the same two stops on v-2, so a move costs the rider nothing unless v-2 is made slower.
-/// </summary>
+/// <summary>Checks relocation with the real validator and ledger, including a slower receiver.</summary>
 public sealed class WaitingRiderRelocationValidatorTests
 {
     private const long Now = 1_000;

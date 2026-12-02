@@ -17,14 +17,8 @@ public sealed record CandidateSelectionObjectiveLevel(
     string Name,
     CandidateSelectionObjectiveSense Sense);
 
-/// <param name="RelocationOut">
-/// The waiting rider this option gives up (a G2 donor); null otherwise.
-/// </param>
-/// <param name="RelocationIn">
-/// The waiting rider this option takes over (a G2 receiver, which accepts no request); null
-/// otherwise. A selection picks a donor of a rider exactly when it picks a receiver of it, and
-/// at most one receiver in all.
-/// </param>
+/// <param name="RelocationOut">The waiting rider this option moves off the donor.</param>
+/// <param name="RelocationIn">The rider taken by a receiver that adds no new request. Selection pairs the donor with the sole receiver.</param>
 public sealed record CandidateSelectionOption(
     string OptionId,
     VehicleId VehicleId,
@@ -34,12 +28,7 @@ public sealed record CandidateSelectionOption(
     RequestId? RelocationOut = null,
     RequestId? RelocationIn = null);
 
-/// <summary>
-/// Solver-neutral assignment model. Input collections are validated and then
-/// canonicalized so solver adapters cannot depend on dictionary enumeration order.
-/// ObjectiveLevels deliberately retains caller order because that order is the
-/// lexicographic policy contract.
-/// </summary>
+/// <summary>Canonicalizes solver inputs and preserves lexicographic objective order.</summary>
 public sealed class CandidateSelectionProblem
 {
     private CandidateSelectionProblem(

@@ -16,9 +16,8 @@ public sealed record NdjsonReadResult(
     string? ErrorMessage = null);
 
 /// <remarks>
-/// Reads an NDJSON line in bounded chunks, scans each chunk for LF, and validates the collected
-/// bytes as UTF-8. The line limit counts all bytes before LF, including a trailing CR. Oversized
-/// frames are drained through LF, and incomplete frames at EOF remain errors.
+/// The UTF-8 byte limit includes a trailing CR. Oversized frames drain through LF.
+/// EOF before LF is an incomplete frame.
 /// </remarks>
 public sealed class NdjsonReader
 {

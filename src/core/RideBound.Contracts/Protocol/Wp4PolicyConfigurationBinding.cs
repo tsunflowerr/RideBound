@@ -3,11 +3,7 @@ using System.Text;
 
 namespace RideBound.Contracts.Protocol;
 
-/// <summary>
-/// Defines the exact Runner-visible identity of the combined WP3 commitment and
-/// WP4 policy configuration: the domain-separated digest carried by
-/// initializeRun.
-/// </summary>
+/// <summary>Computes the domain-separated digest binding commitment and dispatch settings to initializeRun.</summary>
 public static class Wp4PolicyConfigurationBinding
 {
     private static readonly byte[] BindingDomain =

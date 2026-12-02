@@ -3,12 +3,7 @@ using RideBound.Domain.Requests;
 
 namespace RideBound.Domain.Validation;
 
-/// <summary>
-/// One confirmed waiting rider moved from <see cref="DonorVehicleId"/> to
-/// <see cref="ReceiverVehicleId"/> by the decision being validated (G2). Validators that
-/// check a candidate against the reduced state, where the rider still belongs to the donor,
-/// take it as the only reassignment they allow.
-/// </summary>
+/// <summary>Identifies the one waiting rider allowed to move from donor to receiver during validation.</summary>
 public sealed record WaitingRiderRelocation(
     RequestId RequestId,
     VehicleId DonorVehicleId,

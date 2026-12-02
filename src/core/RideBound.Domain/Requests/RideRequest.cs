@@ -200,15 +200,10 @@ public sealed record RideRequest
             ? Success(RequestLifecycle.CancelledAfterAcceptance, AssignedVehicleId)
             : InvalidTransition(RequestLifecycle.CancelledAfterAcceptance);
 
-    /// <param name="allowLatePickup">
-    /// ADR-076 (exploratory, off by default). When true, a boarding after the latest
-    /// pickup is accepted as an observed fact; the accepted window is left unchanged, so
-    /// the caller records the gap as a separate service violation. A boarding before the
-    /// earliest pickup is always rejected.
-    /// </param>
     public DomainResult<RideRequest> Board(VehicleId vehicleId, SimTime pickupTime) =>
         BoardCore(vehicleId, pickupTime, allowLatePickup: false, validatePickupWindow: false);
 
+    /// <summary>Checks the pickup window and can accept a boarding past the latest pickup.</summary>
     public DomainResult<RideRequest> Board(
         VehicleId vehicleId,
         SimTime pickupTime,

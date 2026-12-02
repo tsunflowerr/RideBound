@@ -29,9 +29,8 @@ public sealed record ShareabilityContext(
     double Dwell);
 
 /// <summary>
-/// Cell parameters: full-network scale kappa * f_b (ms per free-flow second / 1000), the cell's
-/// local -> network node map, the pickup window Omega_p (ms), the instant stride (ms, 0 = none),
-/// the zone demand rates, and causal or oracle use of them.
+/// Cell inputs for shareability, including network scaling, pickup window and causal or oracle zone rates.
+/// The window and stride are in milliseconds. A zero stride disables intermediate instants.
 /// </summary>
 public sealed record ShareabilityCell(
     double Kappa,
@@ -54,21 +53,9 @@ public sealed record ShareabilityScore(
     int ArcInstants);
 
 /// <summary>
-/// Time-integrated shareability score of a rider at its first promise (Elmi, Moylan,
-/// Alonso-Mora and Fielbaum 2026, Eq. 3-4, 9, 11), ported from the comparison emulator's
-/// production scorer (sscore.js makeScorer) operation for operation, so that the
-/// IEEE double results are identical:
-/// <list type="bullet">
-/// <item>main nodes: vehicle start + route stops, consecutive coincident stops merged;</item>
-/// <item>section k = main node k-1 -> k; section 0 = rest of the arc being driven;</item>
-/// <item>headroom H[k] = minimum stop headroom from the first stop of main node k on;</item>
-/// <item>drop shadow: union of the remaining section ellipses; pickup shadow: the next two
-/// sections, reachable within Omega_p;</item>
-/// <item>instant value S(t) = sum_z lambdaO_z |N_PU in z| / |N_z| + sum_z lambdaD_z |N_DO in z| / |N_z|,
-/// integrated over main and intermediate node instants; instants up to the pickup main node
-/// count as waiting.</item>
-/// </list>
-/// Pure and passive: reads the context, never changes a decision.
+/// Time-integrated shareability at the first promise, following Elmi et al. (2026), Eqs. 3–4, 9 and 11.
+/// Matches the calculation order of sscore.js. Pickup uses the next two reachable sections and drop-off
+/// uses the remaining sections. Instants through the pickup main node contribute to waiting.
 /// </summary>
 public sealed class ShareabilityScorer
 {
@@ -298,9 +285,8 @@ public sealed class ShareabilityScorer
     }
 
     /// <summary>
-    /// The sections of one route up to the target's drop main node kK (section k = main node k-1 -> k, section 0 =
-    /// rest of the arc being driven) with their headroom, load and ellipse, and from them the instant value S(t)
-    /// of the vehicle at a main node or at an intermediate node.
+    /// Route sections, headroom, load and ellipses through the rider’s drop-off.
+    /// Section zero is the untraveled part of the current arc.
     /// </summary>
     private sealed class RouteShadow
     {

@@ -4,15 +4,8 @@ namespace RideBound.Algorithms.Shareability;
 public sealed record ZoneWeights(IReadOnlyList<double> Origin, IReadOnlyList<double> Destination);
 
 /// <summary>
-/// Per-cell zone demand rates lambda_z (requests per second) of the shareability score, as the
-/// comparison emulator defines them (lambda.js), in the same floating-point order:
-/// <list type="bullet">
-/// <item>observations obs^i[z]: requests with arrival in [i*I, (i+1)*I) and origin (destination) zone z,
-/// rejected ones included; zero after the last observed interval;</item>
-/// <item>prior lambda^0[z] = phi * nPrev[z] / 3600, or (sampled / 7200) * |N_z| / N when the prior is empty;</item>
-/// <item>smoothing lambda^i[z] = alpha * obs^{i-1}[z] / (I/1000) + (1 - alpha) * lambda^{i-1}[z];</item>
-/// <item>causal weights for interval i use lambda^i; oracle weights use obs^i / (I/1000).</item>
-/// </list>
+/// Smoothed origin and destination rates in requests per second, following lambda.js.
+/// Causal rates use completed intervals. Oracle rates use the current interval. Counts include rejected riders.
 /// </summary>
 public sealed class ZoneDemandRates
 {

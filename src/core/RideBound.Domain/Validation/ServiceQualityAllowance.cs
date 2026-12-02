@@ -2,20 +2,7 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Domain.Validation;
 
-/// <summary>
-/// One exogenous service-quality breach on one request. A breach is recorded
-/// when the vehicle's own active route — the route the operator already
-/// committed to and has not changed — no longer meets a service-quality
-/// deadline under the current travel snapshot. The cause is therefore outside
-/// any decision the policy is about to take.
-/// </summary>
-/// <param name="ContractualMilliseconds">
-/// The published bound the request was accepted under.
-/// </param>
-/// <param name="ExogenousMilliseconds">
-/// The value the unchanged active route now realizes. This is the anti-laundering
-/// bound: no candidate may be worse than doing nothing.
-/// </param>
+/// <summary>A service-quality deadline missed by the unchanged route under the current travel snapshot.</summary>
 public sealed record ServiceQualityBreach
 {
     public ServiceQualityBreach(
@@ -59,38 +46,8 @@ public sealed record ServiceQualityBreach
 }
 
 /// <summary>
-/// Per-request relaxation of the two service-quality dimensions
-/// (<c>MAX_RIDE_TIME</c> and <c>PICKUP_WINDOW</c>), derived from the exogenous
-/// projection of a vehicle's unchanged active route.
-///
-/// <para>ADR-045 splits the physical constraints into two classes. Structural
-/// constraints (connectivity, precedence, capacity, frozen prefix, onboard and
-/// accepted preservation, plan version, overflow) are invariants of a
-/// well-formed plan: violating one is a defect, never a consequence of traffic,
-/// so they stay strict everywhere. Service-quality constraints are promises
-/// about time; worsening travel can breach them without anyone deciding
-/// anything. Enforcing those continuously deletes the safety no-op and kills the
-/// run, which is what blocked WP9.</para>
-///
-/// <para>The relaxed bound is <c>max(contractual, exogenous)</c>. Because the
-/// exogenous value is what the unchanged active route already realizes, the
-/// relaxation can never admit a candidate that is worse on that dimension than
-/// doing nothing — a decision cannot launder its own damage through a breach it
-/// did not cause. Requests with no stop on the active route (every newly
-/// inserted request) have no entry and stay strictly contractual, so a request
-/// can never be accepted into a route that cannot serve it.</para>
-///
-/// <para>ADR-047 narrows where the relief may be applied. The candidate
-/// generator grants it to the safety no-op only; every changed candidate is
-/// generated under <see cref="Strict"/>. The reason is external: the simulator
-/// keeps its own hard feasibility check and applies it to any plan RideBound
-/// proposes, but never re-checks a route it is already executing. Relief on the
-/// no-op therefore costs nothing, while relief on a changed plan would make
-/// RideBound propose plans the simulator rejects.</para>
-///
-/// <para>The relaxation is a pure function of
-/// <c>(run, vehicle, travelSnapshot, evaluationTime)</c> and is applied
-/// identically in every arm, so it moves no arm relative to another.</para>
+/// Relaxes pickup and ride-time bounds to the larger of the contract and the unchanged route’s observed value.
+/// Structural checks stay strict. Candidate generation applies this relief only to the safety no-op (ADR-045/047).
 /// </summary>
 public sealed class ServiceQualityAllowance
 {
@@ -159,11 +116,7 @@ public sealed class ServiceQualityAllowance
         return ordered.Length == 0 ? Strict : new ServiceQualityAllowance(ordered);
     }
 
-    /// <summary>
-    /// The admissible maximum ride time for <paramref name="requestId"/>, never
-    /// below the contractual bound and never above what the unchanged active
-    /// route already realizes.
-    /// </summary>
+    /// <summary>Returns the greater of the contractual ride-time limit and the observed allowance, when present.</summary>
     public long MaxRideTimeBound(RequestId requestId, long contractualMilliseconds) =>
         _maxRideTimeMs.TryGetValue(requestId, out var relaxed)
             ? Math.Max(contractualMilliseconds, relaxed)
@@ -179,14 +132,7 @@ public sealed class ServiceQualityAllowance
             : contractualMilliseconds;
 }
 
-/// <summary>
-/// Result of probing a vehicle's unchanged active route for exogenous
-/// service-quality breaches.
-/// </summary>
-/// <param name="Witness">
-/// Non-null when the active route fails a <em>structural</em> constraint. That
-/// is a defect, not traffic, and stays fail-closed.
-/// </param>
+/// <summary>Reports active-route service allowances or the structural violation that prevented the probe.</summary>
 public sealed record ServiceQualityProbeResult(
     PhysicalViolationWitness? Witness,
     ServiceQualityAllowance Allowance)

@@ -14,13 +14,7 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Policies;
 
-/// <summary>
-/// G2 end to end below the Runner: generation, pair assessment, selection and apply, then the
-/// Runner's full-fleet validation of the proposed state. The waiting rider w rides vehicle-1
-/// (at node-0; pickup node-1, drop node-2, completion 220 ms); vehicle-2 idles at node-1, w's
-/// origin, so moving w there completes it in 110 ms and empties vehicle-1. Cost-first takes
-/// the move; without G2 the same state keeps w where it is.
-/// </summary>
+/// <summary>Exercises a cost-saving waiting-rider move through generation, selection and full-fleet validation.</summary>
 public sealed class WaitingRiderRelocationPolicyTests
 {
     private static readonly RequestId Waiting = new("waiting");

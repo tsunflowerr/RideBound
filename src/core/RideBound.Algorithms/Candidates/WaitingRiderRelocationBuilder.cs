@@ -18,14 +18,8 @@ public sealed record WaitingRiderRelocationSeed(
     IReadOnlyList<RouteStop> DonorSuffix);
 
 /// <summary>
-/// Builds the G2 neighbourhood (waiting-rider relocation). It only builds routes; validation,
-/// work accounting and identities stay in <see cref="InsertionCandidateGenerator"/>.
-/// <list type="bullet">
-/// <item>Eligible riders: confirmed waiting riders of the donor whose pickup and drop are both in
-/// its mutable suffix, by pickup index then ordinal id (waiting riders only).</item>
-/// <item>Receivers: every other vehicle, or the k nearest; each takes the rider's own two stops at
-/// every precedence-preserving position of its mutable suffix and no new request.</item>
-/// </list>
+/// Builds donor and receiver routes for confirmed waiting riders with both stops in the mutable suffix.
+/// <see cref="InsertionCandidateGenerator"/> handles validation, work limits and identities.
 /// </summary>
 public sealed class WaitingRiderRelocationBuilder
 {
@@ -69,10 +63,8 @@ public sealed class WaitingRiderRelocationBuilder
     }
 
     /// <summary>
-    /// Receiver vehicles in ordinal order. With a cap below the fleet size, the k nearest by
-    /// travel time from the vehicle's schedule start node (its node, or the end of its current
-    /// edge, as the schedule projector starts) to the rider's origin; ties by ordinal id; a
-    /// vehicle without a travel arc ranks last.
+    /// Returns receivers in ordinal ID order. The cap selects by travel time from the vehicle node or edge end
+    /// to the rider origin, then by ordinal ID. Missing arcs rank last.
     /// </summary>
     public IReadOnlyList<VehicleState> Targets(
         OnlineState state,

@@ -9,7 +9,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Candidates;
 
-/// <summary>Pins search work, distinct slack profiles and retained candidates.</summary>
 public sealed class CandidateSearchWorkProfileTests
 {
     [Theory]

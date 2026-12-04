@@ -1,9 +1,6 @@
 namespace RideBound.Algorithms.Shareability;
 
-/// <summary>
-/// Free-flow network for the Elmi et al. (2026) shareability score.
-/// Stores row-major all-pairs travel seconds, directed CSR edges and node zones.
-/// </summary>
+/// <summary>Free-flow distance matrix, CSR edges and zones for the Elmi et al. shareability score.</summary>
 public sealed class ShareabilityNetwork
 {
     private const int PathCacheCapacity = 50_000;
@@ -36,7 +33,6 @@ public sealed class ShareabilityNetwork
 
     public int ZoneCount { get; }
 
-    /// <summary>Nodes per zone (|N_z|), indexed by zone index.</summary>
     public IReadOnlyList<int> ZoneSizes { get; }
 
     internal ushort[] D { get; }
@@ -51,13 +47,11 @@ public sealed class ShareabilityNetwork
 
     internal int[] ZoneIndex { get; }
 
-    /// <summary>Zone index of a network node.</summary>
     public int ZoneOf(int node) => ZoneIndex[node];
 
-    /// <param name="distances">Row-major N-by-N free-flow matrix in seconds.</param>
-    /// <param name="csrStart">N+1 outgoing-edge offsets in the CSR arrays.</param>
-    /// <param name="csrWeight">Positive edge weights in seconds, in CSR order.</param>
-    /// <param name="zoneIndex">Zero-based zone for each node. Every zone must contain a node.</param>
+    /// <param name="distances">Row-major N-by-N matrix in free-flow seconds.</param>
+    /// <param name="csrStart">N+1 offsets into the outgoing edge and weight arrays.</param>
+    /// <param name="csrWeight">Positive edge weights in seconds.</param>
     public static ShareabilityNetwork Create(
         int nodeCount,
         ushort[] distances,
@@ -145,10 +139,7 @@ public sealed class ShareabilityNetwork
             zoneSize);
     }
 
-    /// <summary>
-    /// Reconstructs a shortest free-flow path from the closed distance matrix.
-    /// Equal-cost successors are resolved by node index, matching sscore.js.
-    /// </summary>
+    /// <summary>Reconstructs a shortest path, breaking ties by node index as in sscore.js.</summary>
     internal int[] PathOf(int a, int b)
     {
         var n = NodeCount;

@@ -8,10 +8,7 @@ internal static class CandidateStateApplicator
 {
     public const string RelocationRequiresPair = "RELOCATION_REQUIRES_PAIR";
 
-    /// <summary>
-    /// Applies one ordinary candidate. A G2 candidate is half of a move and fails closed here;
-    /// it is applied only with its partner through <see cref="ApplyRelocationPair"/>.
-    /// </summary>
+    /// <summary>Applies one ordinary candidate. Use <see cref="ApplyRelocationPair"/> for G2.</summary>
     public static DomainResult<RideBoundRun> Apply(
         RideBoundRun reducedRun,
         InsertionCandidate candidate)

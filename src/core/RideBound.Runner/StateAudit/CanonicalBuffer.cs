@@ -68,7 +68,6 @@ internal sealed class CanonicalBuffer
                 "Null is not permitted in canonical protocol JSON.");
         }
 
-        // Copy printable ASCII directly when it needs no escaping.
         var plain = true;
 
         foreach (var character in value)
@@ -198,7 +197,6 @@ internal sealed class CanonicalBuffer
     }
 }
 
-/// <summary>Writes an object and enforces strictly increasing ordinal member order.</summary>
 internal ref struct CanonicalObject
 {
     private readonly CanonicalBuffer _buffer;

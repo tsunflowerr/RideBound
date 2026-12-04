@@ -3,7 +3,6 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Runner.Configuration;
 
-/// <summary>Shared strict JSON readers for the Runner configurations.</summary>
 internal static class JsonConfig
 {
     public static void RequireFields(JsonElement element, string path, params string[] fields) =>

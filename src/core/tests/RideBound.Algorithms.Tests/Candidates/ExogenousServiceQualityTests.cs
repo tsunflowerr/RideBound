@@ -12,7 +12,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Candidates;
 
-/// <summary>Traffic breaches leave the safety no-op available while changed candidates must meet the contract.</summary>
 public sealed class ExogenousServiceQualityTests
 {
     private static readonly RequestId Incumbent = new("request-1");
@@ -78,8 +77,6 @@ public sealed class ExogenousServiceQualityTests
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var vehicle = Assert.Single(result.VehicleCandidates!);
 
-        // Changed routes still use the 150 ms contractual limit.
-        // Only the safety no-op can retain the observed 5,000 ms wait.
         var pruned = vehicle.PrunedCandidates
             .Where(value => value.Code == PhysicalViolationCodes.MaxRideTime)
             .ToArray();
@@ -92,7 +89,6 @@ public sealed class ExogenousServiceQualityTests
                 Assert.Equal(150, value.PhysicalWitness?.Expected);
             });
 
-        // The no-op survives regardless; that is the whole point of the relief.
         Assert.Single(vehicle.Candidates, value => value.IsNoOp);
     }
 
@@ -108,7 +104,6 @@ public sealed class ExogenousServiceQualityTests
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var vehicle = Assert.Single(result.VehicleCandidates!);
 
-        // Keeping the breached route lets the run continue, but this vehicle cannot insert the pending request.
         Assert.All(vehicle.Candidates, value => Assert.True(value.IsNoOp));
     }
 

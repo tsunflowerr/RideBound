@@ -105,7 +105,6 @@ public sealed class OperationalIncidentLedgerTests
         Assert.Equal(
             IncidentFailureCodes.DuplicateLatePickup,
             once.Ledger.RecordLatePickup(late).Failure?.Code);
-        // On time is not late, and a record needs a real event and epoch.
         Assert.Throws<ArgumentException>(
             () => new ObservedLatePickup(
                 TestData.RequestOne,

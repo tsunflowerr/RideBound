@@ -378,7 +378,6 @@ public sealed class CandidatePortfolioRetainerTests
                 2));
     }
 
-    // Rank first, then retain: the order the candidate generator uses.
     private CandidateRetentionResult RankAndRetain(
         IReadOnlyCollection<InsertionCandidate> candidates,
         int maximumCandidates) =>

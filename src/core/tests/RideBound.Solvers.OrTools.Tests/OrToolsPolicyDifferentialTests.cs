@@ -97,7 +97,6 @@ public sealed class OrToolsPolicyDifferentialTests
             sets.Add(new VehicleCandidateSet(vehicleId, candidates, []));
         }
 
-        // Every third seed has an idle vehicle with only a no-op, making its ID rank constant.
         if (seed % 3 == 0)
         {
             var idle = new VehicleId("vehicle-idle");
@@ -108,7 +107,6 @@ public sealed class OrToolsPolicyDifferentialTests
         return new Fixture(sets.AsReadOnly());
     }
 
-    /// <summary>Ranks request-disjoint plans by accepted count, cost and per-vehicle candidate IDs.</summary>
     private static IReadOnlyList<InsertionCandidate> SelectIndependent(
         IReadOnlyList<VehicleCandidateSet> sets)
     {

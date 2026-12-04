@@ -138,10 +138,7 @@ public sealed record CommitmentLedgerAppendResult
                 dimension));
 }
 
-/// <remarks>
-/// Appends share unchanged histories and use a set to detect duplicate publication IDs.
-/// Readers must sort histories explicitly when order matters.
-/// </remarks>
+/// <remarks>Sort histories explicitly when order matters. Appends share unchanged histories.</remarks>
 public sealed class CommitmentLedger
 {
     private readonly ImmutableDictionary<RequestId, RiderCommitmentHistory> _histories;
@@ -170,7 +167,6 @@ public sealed class CommitmentLedger
         ImmutableHashSet.Create<string>(StringComparer.Ordinal),
         ImmutableDictionary<RequestId, ShadowAllocation>.Empty);
 
-    /// <summary>Records the class of a rider whose initial promise is in this ledger; once only.</summary>
     public CommitmentLedger WithShadowAllocation(RequestId requestId, ShadowAllocation allocation)
     {
         ArgumentNullException.ThrowIfNull(allocation);
@@ -303,7 +299,6 @@ public sealed class CommitmentLedger
                 "promiseVersion");
         }
 
-        // A revision is charged by its decision-induced delta.
         var after = current.BudgetAfter.Add(deltas.DecisionInduced);
 
         if (!after.IsSuccess)
@@ -340,7 +335,6 @@ public sealed class CommitmentLedger
                 _shadowAllocations));
     }
 
-    // Both append paths register the publication ID when they add an entry.
     private bool ContainsPublication(string publicationId) =>
         _publicationIds.Contains(publicationId);
 

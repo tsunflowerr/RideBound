@@ -4,7 +4,6 @@ using RideBound.Domain.Validation;
 
 namespace RideBound.Domain.Incidents;
 
-/// <summary>Records boarding after the accepted pickup window.</summary>
 public sealed record ObservedLatePickup
 {
     public ObservedLatePickup(

@@ -41,7 +41,6 @@ public static class ProtocolHash
             [canonicalInputState.ToArray()],
             canonicalDecision);
 
-    /// <summary>Hashes ordered canonical input fragments with the v1 decision domain.</summary>
     public static Sha256Hex CalculateDecisionHash(
         Sha256Hex previousDecisionHash,
         Sha256Hex manifestHash,

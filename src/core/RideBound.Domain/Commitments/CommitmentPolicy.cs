@@ -98,7 +98,6 @@ public sealed class CommitmentPolicy
                 nameof(finalConfirmationLocks));
         }
 
-        // Pickup ETA is the only lock with an ordering.
         if ((ratchetLocks & ~PromiseLock.PickupEta) != 0)
         {
             throw new ArgumentOutOfRangeException(
@@ -122,7 +121,6 @@ public sealed class CommitmentPolicy
                 "A slack-proportional deadline must be 1 to 1000 permille.");
         }
 
-        // A slack-based rider budget already defines the hard limit on this dimension.
         if (dropEtaBudgetSlackPermille is not null
             && materialized.Single(value => value.Dimension == CommitmentDimension.DropEtaTotalMs)
                 .HardLimit is not null)
@@ -169,7 +167,6 @@ public sealed class CommitmentPolicy
         DropEtaShadowAllocation = dropEtaShadowAllocation;
     }
 
-    /// <summary>Shadow scales one full-slack limit, either budget or deadline.</summary>
     public static bool ShadowScalesOneLimit(int? budgetSlackPermille, int? deadlineSlackPermille) =>
         (budgetSlackPermille == 1000 && deadlineSlackPermille is null)
         || (deadlineSlackPermille == 1000 && budgetSlackPermille is null);
@@ -199,7 +196,6 @@ public sealed class CommitmentPolicy
             MidpointRounding.AwayFromZero);
     }
 
-    /// <summary>Returns the initial promise’s deadline allowance, or null when disabled.</summary>
     public Duration? DeadlineSlackFor(
         PromiseProjection? initialPromise,
         Duration maximumRideTime,
@@ -222,7 +218,6 @@ public sealed class CommitmentPolicy
             : new Duration(SlackProportionalLimit(initialPromise, maximumRideTime, permille));
     }
 
-    /// <summary>Returns the rider-specific drop ETA budget, or null for a fixed limit.</summary>
     public long? DropEtaTotalLimitFor(
         PromiseProjection? initialPromise,
         Duration maximumRideTime,
@@ -262,10 +257,8 @@ public sealed class CommitmentPolicy
         };
     }
 
-    /// <summary>Scale the budget or deadline using the class fixed at the first promise.</summary>
     public bool DropEtaShadowAllocation { get; }
 
-    /// <summary>True when a rule of this policy reads the rider's initial promise.</summary>
     public bool ReadsInitialPromise =>
         DropEtaDeadlineSlackPermille is not null
         || DropEtaBudgetSlackPermille is not null;
@@ -287,6 +280,5 @@ public sealed class CommitmentPolicy
     /// <summary>Sets the drop-off deadline from the initial promise plus a share of its slack.</summary>
     public int? DropEtaDeadlineSlackPermille { get; }
 
-    /// <summary>Allow a confirmed waiting rider to move to another vehicle.</summary>
     public bool WaitingRiderRelocation { get; }
 }

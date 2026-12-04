@@ -171,7 +171,6 @@ public sealed partial class InsertionCandidateGenerator
             breaches);
     }
 
-    /// <summary>Returns a witness when the active route cannot serve as the no-op.</summary>
     private CandidateGenerationWitness? EvaluateNoOp(
         OnlineState state,
         VehicleState vehicle,
@@ -280,7 +279,6 @@ public sealed partial class InsertionCandidateGenerator
             }
         }
 
-        // A terminal path with no insertions duplicates the no-op already evaluated.
         var hasUnexploredCandidate = frontier.UnorderedItems.Any(
             item => item.Element.RequestIndex < requests.Count
                 || item.Element.InsertedRequestIds.Count > 0);
@@ -296,7 +294,6 @@ public sealed partial class InsertionCandidateGenerator
             node.Suffix,
             node.InsertedRequestIds);
 
-        // An inserted pickup or drop stop has no service duration (dwell).
         var pickup = new RouteStop(
             CandidateIdentity.CreateStopId(request.Id, RouteStopKind.Pickup),
             request.OriginNodeId,
@@ -312,7 +309,6 @@ public sealed partial class InsertionCandidateGenerator
 
         var baseStops = node.Suffix;
 
-        // All children share the same immutable request set.
         var insertedBuffer = new RequestId[node.InsertedRequestIds.Count + 1];
 
         for (var index = 0; index < node.InsertedRequestIds.Count; index++)
@@ -329,7 +325,6 @@ public sealed partial class InsertionCandidateGenerator
                  dropIndex <= baseStops.Count + 1;
                  dropIndex++)
             {
-                // Build each suffix in its final array to avoid copying an intermediate pickup list.
                 var withPair = new RouteStop[baseStops.Count + 2];
                 var source = 0;
 
@@ -542,7 +537,6 @@ public sealed partial class InsertionCandidateGenerator
                 relocationRole));
     }
 
-    // Compute the projected route and tie-break digest only when needed.
     private sealed class ExplorationNode(
         int requestIndex,
         IReadOnlyList<RouteStop> suffix,

@@ -8,8 +8,7 @@ namespace RideBound.Algorithms.Candidates;
 
 public sealed partial class InsertionCandidateGenerator
 {
-    // Require a feasible donor-only route and at least one feasible receiver
-    // before exploring pending insertions on the donor.
+    // Require a feasible donor-only route and one feasible receiver before searching insertions.
     private RelocationGenerationResult GenerateRelocations(
         OnlineState state,
         IReadOnlyList<RideRequest> requests,
@@ -135,12 +134,10 @@ public sealed partial class InsertionCandidateGenerator
         return result;
     }
 
-    /// <summary>The root of a G2 donor search: D0's suffix and the declared move.</summary>
     private sealed record RelocationRoot(
         WaitingRiderRelocation Relocation,
         IReadOnlyList<RouteStop> Suffix);
 
-    /// <summary>G2 results are appended per vehicle after ordinary candidate retention.</summary>
     private sealed class RelocationGenerationResult
     {
         private readonly Dictionary<VehicleId, List<InsertionCandidate>> _candidates = [];
@@ -169,10 +166,7 @@ public sealed partial class InsertionCandidateGenerator
             }
         }
 
-        /// <summary>
-        /// The set unchanged when G2 produced nothing for its vehicle; otherwise the union,
-        /// still ordered by candidate id. The ordinary candidate cap excludes G2.
-        /// </summary>
+        /// <summary>Merges G2 options in ID order outside the ordinary candidate cap.</summary>
         public VehicleCandidateSet MergeInto(VehicleCandidateSet set)
         {
             var hasCandidates = _candidates.TryGetValue(set.VehicleId, out var candidates);

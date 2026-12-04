@@ -3,7 +3,6 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Solvers.OrTools.Tests;
 
-/// <summary>Checks CP-SAT pairing and the one-move cap. Cost precedes the relocation option count.</summary>
 public sealed class OrToolsRelocationCouplingTests
 {
     private static readonly VehicleId V1 = new("vehicle-1");
@@ -15,7 +14,6 @@ public sealed class OrToolsRelocationCouplingTests
     [Fact]
     public void A_cheap_donor_alone_is_never_selected_and_a_cheaper_move_is()
     {
-        // Donor alone is infeasible. The paired move costs 110 versus 220 for keeping both routes.
         var problem = Problem(receiverCost: 110);
 
         var result = Solve(problem);
@@ -30,7 +28,6 @@ public sealed class OrToolsRelocationCouplingTests
     [Fact]
     public void A_dearer_move_and_an_equal_cost_move_keep_the_rider()
     {
-        // 0 + 300 > 220: keep. At 0 + 220 = 220 the relocation level prefers keeping (prefer-keep).
         Assert.Equal(["v1-noop", "v2-noop"], Solve(Problem(receiverCost: 300)).Solution!.SelectedOptionIds);
         var tie = Solve(Problem(receiverCost: 220));
         Assert.Equal(["v1-noop", "v2-noop"], tie.Solution!.SelectedOptionIds);
@@ -40,7 +37,6 @@ public sealed class OrToolsRelocationCouplingTests
     [Fact]
     public void At_most_one_rider_moves_even_when_two_moves_would_be_cheaper()
     {
-        // Both moves save cost, but the solver may choose only the cheaper single move.
         var levels = Levels();
         var problem = CandidateSelectionProblem.Create(
             [V1, V2, V3],

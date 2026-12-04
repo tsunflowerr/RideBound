@@ -14,7 +14,6 @@ using Sha256Hex = RideBound.Contracts.Protocol.Sha256Hex;
 
 namespace RideBound.Runner.Online;
 
-/// <summary>Writes the online state in canonical JSON for B1 hashing and checkpoints.</summary>
 public static class OnlineStateCanonicalizer
 {
     private static readonly byte[] DomainPrefix =

@@ -248,8 +248,7 @@ public sealed partial class OnlineRunnerSessionTests
         var session = CreateInitializedOnlineSession(solverConfiguration: ReadSolverConfiguration());
         var batch = JsonNode.Parse(ReadFixture("wp2/valid-bootstrap-event-batch.json"))!;
         var events = batch["payload"]!["events"]!.AsArray();
-        // Each vehicle can serve this request, but the sum of both per-vehicle
-        // objective upper bounds exceeds the canonical integer range.
+        // Either vehicle can serve the request, but their combined objective bounds exceed the canonical range.
         events[0]!["payload"]!["snapshot"]!["arcs"]![0]!["travelTimeMs"] = 6_000_000_000_000_000L;
         events[1]!["payload"]!["request"]!["latestPickupMs"] = 8_000_000_000_000_000L;
         var vehicle = events[2]!;

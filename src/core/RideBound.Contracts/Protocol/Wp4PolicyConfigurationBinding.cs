@@ -3,7 +3,6 @@ using System.Text;
 
 namespace RideBound.Contracts.Protocol;
 
-/// <summary>Computes the domain-separated digest binding commitment and dispatch settings to initializeRun.</summary>
 public static class Wp4PolicyConfigurationBinding
 {
     private static readonly byte[] BindingDomain =

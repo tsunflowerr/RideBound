@@ -1,6 +1,5 @@
 namespace RideBound.Domain.Commitments;
 
-/// <summary>The five dimensions tracked in a rider’s commitment ledger.</summary>
 public enum CommitmentDimension
 {
     PickupEtaTotalMs,

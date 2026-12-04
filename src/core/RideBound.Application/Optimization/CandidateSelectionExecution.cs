@@ -47,7 +47,6 @@ public sealed class DeterministicCandidateSelectionExecutionBudget
     }
 }
 
-/// <summary>Generation and validation work already charged to the budget.</summary>
 public sealed class CandidateSelectionPreSolveAccounting
 {
     private CandidateSelectionPreSolveAccounting(
@@ -121,7 +120,6 @@ public sealed record CandidateSelectionValidationResult
     }
 }
 
-/// <summary>Checks the selected plan against the state before publication.</summary>
 public interface ICandidateSelectionSolutionValidator
 {
     CandidateSelectionValidationResult Validate(

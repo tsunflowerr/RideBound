@@ -1,9 +1,6 @@
 namespace RideBound.Domain.Commitments;
 
-/// <summary>
-/// Shadow class fixed at the first promise (Elmi et al., 2026). Guaranteed riders receive zero drop-off slack.
-/// Allowed riders receive their remaining slack.
-/// </summary>
+/// <summary>Shadow class at first promise. Guaranteed riders have zero drop-off slack (Elmi et al., 2026).</summary>
 public enum ShadowAllocationClass
 {
     Guaranteed = 0,

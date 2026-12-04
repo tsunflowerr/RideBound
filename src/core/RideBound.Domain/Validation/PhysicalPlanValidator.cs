@@ -6,8 +6,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Domain.Validation;
 
-/// <param name="ServiceQuality">Allowances from the kept-route probe. Null uses contractual bounds.</param>
-/// <param name="Relocation">The single rider the donor and receiver may exchange. Null keeps assignments fixed.</param>
 public sealed record PhysicalValidationContext(
     RideBoundRun State,
     VehicleId VehicleId,
@@ -51,10 +49,7 @@ public sealed class PhysicalPlanValidator
     public PhysicalValidationResult Validate(PhysicalValidationContext context) =>
         Validate(context, observed: null);
 
-    /// <summary>
-    /// Probes the unchanged active route for traffic-induced service breaches (ADR-045).
-    /// A structural violation fails the probe.
-    /// </summary>
+    /// <summary>Probes the active route for traffic-induced breaches and fails on structural violations.</summary>
     public ServiceQualityProbeResult ProbeServiceQuality(
         RideBoundRun state,
         VehicleId vehicleId,
@@ -90,10 +85,7 @@ public sealed class PhysicalPlanValidator
             : ServiceQualityProbeResult.Failure(result.Witness!);
     }
 
-    /// <summary>
-    /// Rechecks a route with allowances derived from the vehicle’s active route (ADR-045).
-    /// A relocated rider gets no allowance on the receiver.
-    /// </summary>
+    /// <summary>Revalidates using active-route allowances. Relocated riders get no allowance at the receiver.</summary>
     public PhysicalValidationResult ValidateWithExogenousRelief(
         RideBoundRun state,
         VehicleId vehicleId,
@@ -448,7 +440,6 @@ public sealed class PhysicalPlanValidator
 
         if (observed is not null)
         {
-            // Record exogenous breaches on the active route so the safety no-op stays available.
             if (time.Milliseconds > request.LatestPickup.Milliseconds)
             {
                 observed.Add(
@@ -683,7 +674,6 @@ public sealed class PhysicalPlanValidator
         return RequestResolution.Success(request);
     }
 
-    /// <summary>Matches the declared waiting rider, its current donor assignment and the receiving vehicle.</summary>
     private static bool IsDeclaredRelocation(
         WaitingRiderRelocation? relocation,
         RideRequest request,
@@ -732,7 +722,6 @@ public sealed class PhysicalPlanValidator
                 stop => stop.Kind == RouteStopKind.DropOff
                     && stop.RequestId == request.Id);
 
-            // The declared relocated rider leaves the donor completely.
             if (context.Relocation is { } leaving
                 && leaving.DonorVehicleId == vehicle.Id
                 && leaving.RequestId == request.Id
@@ -792,8 +781,7 @@ public sealed class PhysicalPlanValidator
         return PhysicalValidationResult.Feasible;
     }
 
-    // A driven leg (or the rest of the current edge): the lookup's arrival, which a planning
-    // forecast may stretch; service durations stay plain additions (TryAdvance).
+    // Forecast arrivals apply only to driven legs. Dwell uses ordinary addition.
     private static SimTime? TryArrive(
         PhysicalValidationContext context,
         SimTime time,

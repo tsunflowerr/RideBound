@@ -6,7 +6,6 @@ using RideBound.Runner.Configuration;
 
 namespace RideBound.Runner.Tests.Configuration;
 
-/// <summary>The shadowAllocation block, in particular its networkNodes map.</summary>
 public sealed class ShadowAllocationConfigurationTests : IDisposable
 {
     private readonly DirectoryInfo _network = Directory.CreateTempSubdirectory("rb-shadow-network-");

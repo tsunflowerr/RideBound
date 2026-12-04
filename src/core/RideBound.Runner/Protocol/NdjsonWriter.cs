@@ -32,7 +32,6 @@ public sealed class NdjsonWriter
         await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Writes response segments followed by one NDJSON line feed.</summary>
     public async ValueTask WriteAsync(
         StreamedResponse response,
         CancellationToken cancellationToken = default)

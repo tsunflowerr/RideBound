@@ -36,7 +36,6 @@ public sealed class CommitmentLockEvaluator
                 "Lock evaluation request and promise identities must match.");
         }
 
-        // Only a confirmed waiting rider may move to another vehicle.
         var acceptedLocks = policy.WaitingRiderRelocation
             && request.Lifecycle == RequestLifecycle.WaitingPickup
                 ? PromiseLock.None
@@ -129,7 +128,6 @@ public sealed class CommitmentLockEvaluator
         }
     }
 
-    /// <summary>Rejects a decision that delays drop-off past both its deadline and the kept route.</summary>
     private static void AddDeadlineWitness(
         ICollection<CommitmentLockWitness> witnesses,
         RideRequest request,

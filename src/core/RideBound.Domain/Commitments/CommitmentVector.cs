@@ -101,13 +101,10 @@ public static class CommitmentFailureCodes
     public const string BudgetExceeded = "COMMITMENT_BUDGET_EXCEEDED";
     public const string PhaseLock = "COMMITMENT_PHASE_LOCK";
 
-    /// <summary>The candidate delays drop-off past the deadline anchored to the first promise.</summary>
     public const string DeadlineExceeded = "COMMITMENT_DEADLINE_EXCEEDED";
 
-    /// <summary>No candidate passed the gate for this vehicle.</summary>
     public const string VehicleHasNoFeasibleCandidate =
         "C1_VEHICLE_HAS_NO_FEASIBLE_CANDIDATE";
 
-    /// <summary>The safety no-op failed validation while other candidates survived.</summary>
     public const string SafetyNoOpRejected = "COMMITMENT_SAFETY_NOOP_REJECTED";
 }

@@ -20,7 +20,6 @@ internal static class CandidateIdentity
     private static readonly byte[] SearchNodeDomain =
         "RideBound.CandidateSearchNode.v1\0"u8.ToArray();
 
-    // Pre-size for 64-character IDs to avoid buffer growth for every candidate and search node.
     private const int FrameEstimate = 96;
     private const int StopEstimate = 5 * FrameEstimate;
 
@@ -153,7 +152,6 @@ internal static class CandidateIdentity
         string tag,
         ReadOnlySpan<char> value)
     {
-        // Frame UTF-8 directly in the destination buffer to avoid byte arrays per stop field.
         var tagLength = Encoding.UTF8.GetByteCount(tag);
         var span = writer.GetSpan(sizeof(ushort) + tagLength);
         BinaryPrimitives.WriteUInt16BigEndian(

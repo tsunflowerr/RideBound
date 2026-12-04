@@ -14,7 +14,6 @@ public sealed record DispatchStepResult(
     IReadOnlyList<PromisePublication> Publications,
     RollingCostWitness? Witness);
 
-/// <summary>Stages the validated decision together with exogenous breaches and optional Shadow classes.</summary>
 public sealed class DispatchStep
 {
     private readonly SolverBackedRidePoolingPolicy _policy;

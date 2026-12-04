@@ -234,7 +234,6 @@ public sealed class EventReducer
             return EventApplyResult.Fail(runResult.Failure!);
         }
 
-        // Measure against the accepted pickup window before boarding.
         if (recordLatePickups
             && onlineEvent is PassengerBoarded late
             && run.Requests.TryGetValue(late.RequestId, out var waiting)

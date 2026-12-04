@@ -6,10 +6,8 @@ namespace RideBound.Algorithms.Candidates;
 public sealed record CandidateRetentionResult(
     IReadOnlyList<InsertionCandidate> Retained);
 
-/// <summary>Caps the candidate pool while preserving service sets and stable route variants.</summary>
 public sealed class CandidatePortfolioRetainer
 {
-    /// <summary>Checks the existing <see cref="Rank"/> order before retaining candidates.</summary>
     public CandidateRetentionResult RetainRanked(
         IReadOnlyList<InsertionCandidate> rankedCandidates,
         int maximumCandidates)
@@ -157,7 +155,6 @@ public sealed class CandidatePortfolioRetainer
             var routeStops = candidate.Route.RemainingStops.ToArray();
             var routeById = routeStops.ToDictionary(stop => stop.StopId);
 
-            // All variants preserve the incumbent stops in the no-op route.
             if (baselineById.Any(
                     baseline => !routeById.TryGetValue(
                         baseline.Key,
@@ -289,13 +286,11 @@ public sealed class CandidatePortfolioRetainer
                 .OrderBy(group => rankById[group[0].CandidateId])
                 .ToArray();
 
-            // Preserve the best-ranked route for each service set first.
             foreach (var serviceSet in serviceSets)
             {
                 AddIfRoom(retained, retainedIds, serviceSet[0], slotCount);
             }
 
-            // Reserve a stable variant when it differs from the cost anchor.
             foreach (var serviceSet in serviceSets)
             {
                 var stabilityAnchor = serviceSet

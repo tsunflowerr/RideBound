@@ -235,7 +235,6 @@ public sealed class CommitmentDecisionValidator
             publications.AsReadOnly());
     }
 
-    /// <summary>Opens the first promise when the rider confirms the booking.</summary>
     private static CommitmentDecisionValidationResult? OpenInitialPromise(
         CommitmentValidationContext context,
         RideRequest request,
@@ -295,7 +294,6 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
-    /// <summary>Checks locks, deadline and budget before recording a revision.</summary>
     private CommitmentDecisionValidationResult? CheckRevision(
         CommitmentValidationContext context,
         RideRequest request,
@@ -374,7 +372,6 @@ public sealed class CommitmentDecisionValidator
             ? ledger.ShadowAllocationOf(request.Id)
             : null;
 
-        // Per-rider drop_eta_total_ms limit of a slack-proportional budget; null otherwise.
         var dropEtaTotalLimit = policy.DropEtaTotalLimitFor(
             anchor,
             request.MaxRideTime,
@@ -485,7 +482,6 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
-    /// <param name="relocation">The allowed waiting-rider move, if any.</param>
     private static CommitmentValidationWitness? ValidateStateBoundary(
         CommitmentValidationContext context,
         out WaitingRiderRelocation? relocation)
@@ -553,7 +549,6 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
-    /// <summary>Checks whether the rider policy enables relocation.</summary>
     private static bool IsPermittedRelocation(
         CommitmentValidationContext context,
         WaitingRiderRelocation relocation) =>
@@ -604,7 +599,6 @@ public sealed class CommitmentDecisionValidator
                 continue;
             }
 
-            // Other requests stay unchanged, except one waiting rider moved to another vehicle.
             if (current == proposed)
             {
                 continue;
@@ -672,7 +666,6 @@ public sealed class CommitmentDecisionValidator
                 .Concat(newlyAssigned)
                 .ToHashSet();
 
-            // A relocated waiting rider leaves the donor's accepted set and joins the receiver's.
             if (relocation is not null && relocation.DonorVehicleId == current.Id)
             {
                 expectedAccepted.Remove(relocation.RequestId);

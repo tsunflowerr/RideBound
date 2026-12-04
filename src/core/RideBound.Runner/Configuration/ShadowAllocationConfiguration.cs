@@ -6,10 +6,7 @@ using RideBound.Algorithms.Shareability;
 
 namespace RideBound.Runner.Configuration;
 
-/// <summary>
-/// Reads Shadow Control settings and verifies the SHA-256 of D.u16 and network.json.
-/// The matrix stores little-endian uint16 seconds. A node map binds runner IDs to network indices.
-/// </summary>
+/// <summary>Verifies network file digests and reads D.u16 as little-endian uint16 seconds.</summary>
 public static class ShadowAllocationConfiguration
 {
     public static readonly IReadOnlySet<string> Fields = new HashSet<string>(StringComparer.Ordinal)
@@ -180,7 +177,6 @@ public static class ShadowAllocationConfiguration
             ? result
             : throw new InvalidDataException($"shadowAllocation.{name} must be a non-negative integer.");
 
-    // A one-minute floor keeps rate intervals and factor bins from becoming too fine.
     private static long AtLeastAMinute(JsonElement element, string name) =>
         Integer(element, name) is >= 60_000 and var result
             ? result
@@ -193,7 +189,6 @@ public static class ShadowAllocationConfiguration
                 : throw new InvalidDataException($"shadowAllocation.{name} holds non-negative integers."))
             .ToArray();
 
-    // Canonical JSON accepts integers, so floating-point inputs are strings.
     private static double Decimal(JsonElement value, string name)
     {
         var text = value.ValueKind == JsonValueKind.String

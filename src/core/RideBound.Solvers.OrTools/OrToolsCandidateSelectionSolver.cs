@@ -200,7 +200,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             bounds);
         return CandidateSelectionSolveResult.Optimal(incumbent!, diagnostics);
 
-        // Ends the solve without a solution, reporting the work and bounds counted so far.
         CandidateSelectionSolveResult Fail(
             CandidateSelectionSolveStatus status,
             string reasonCode,
@@ -216,7 +215,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                 bounds);
     }
 
-    /// <summary>Builds the archived CP-SAT model using indexed options and an objective only for the current pass.</summary>
     internal static BuildResult BuildModel(
         CandidateSelectionProblem problem,
         ModelIndex index,
@@ -244,7 +242,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             model.Add(LinearExpr.Sum(requestOptions.Select(option => literals[option])) <= 1);
         }
 
-        // Add the donor/receiver pairing and one-move cap only when relocation options exist.
         if (index.HasRelocation)
         {
             foreach (var (donors, receivers) in index.RelocationRiders)
@@ -289,7 +286,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             : BuildResult.Failure(validation);
     }
 
-    /// <summary>Clears the objective and appends proven objective equalities in priority order.</summary>
     internal static BuildResult ExtendModel(
         ModelContext context,
         IReadOnlyList<ObjectiveSolveBound> fixedBounds,
@@ -330,7 +326,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                 var option = options[optionIndex];
                 Append(byVehicle, option.VehicleId, optionIndex);
 
-                // Model validation gives each request at most one occurrence per option.
                 foreach (var request in option.RequestIds)
                 {
                     Append(byRequest, request, optionIndex);
@@ -527,9 +522,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
         return created.Value!;
     }
 
-    /// <summary>
-    /// CP-SAT model with lazily built objective expressions. A pass attaches only its current objective.
-    /// </summary>
+    /// <summary>Builds objectives on demand and attaches only the current pass objective.</summary>
     internal sealed class ModelContext(
         CpModel model,
         IReadOnlyDictionary<string, BoolVar> variables,

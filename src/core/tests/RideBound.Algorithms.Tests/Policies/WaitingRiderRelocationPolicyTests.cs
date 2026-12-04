@@ -14,7 +14,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Policies;
 
-/// <summary>Exercises a cost-saving waiting-rider move through generation, selection and full-fleet validation.</summary>
 public sealed class WaitingRiderRelocationPolicyTests
 {
     private static readonly RequestId Waiting = new("waiting");
@@ -45,7 +44,6 @@ public sealed class WaitingRiderRelocationPolicyTests
                 .Select(plan => plan.Candidate.RelocationRole));
         Assert.Contains(solver.LastProblem!.ObjectiveLevels, level => level.Name == "relocation-candidate-count");
 
-        // Validate the proposed state again with the independent commitment validator.
         var final = new CommitmentDecisionValidator().Validate(
             new CommitmentValidationContext(
                 fixture.Context.BeforeEventState,
@@ -74,8 +72,7 @@ public sealed class WaitingRiderRelocationPolicyTests
     [Fact]
     public void A_donor_assessment_does_not_depend_on_its_partner_receiver()
     {
-        // DESIGN 3.3: with two possible receivers (vehicle-2 and vehicle-3, both idle at w's origin),
-        // the donor-only route is assessed identically whichever receivers exist.
+        // A donor-only route must receive the same assessment with either feasible receiver.
         var both = Assessed(Fixture(relocation: true, thirdVehicleAt: AlgorithmTestData.NodeOne).Context, dropVehicle: null);
         var onlyThird = Assessed(Fixture(relocation: true, thirdVehicleAt: AlgorithmTestData.NodeOne).Context, dropVehicle: AlgorithmTestData.VehicleTwo);
 
@@ -128,7 +125,6 @@ public sealed class WaitingRiderRelocationPolicyTests
     [Fact]
     public void A_move_that_would_delay_the_pickup_is_pruned_by_the_ratchet()
     {
-        // vehicle-2 now idles at node-3: 120 ms to the origin, later than the kept 110 ms.
         var fixture = Fixture(relocation: true, receiverPosition: AlgorithmTestData.NodeThree);
         var solver = new EnumeratingSolver();
 
@@ -277,7 +273,6 @@ public sealed class WaitingRiderRelocationPolicyTests
             policy);
     }
 
-    /// <summary>Exhaustive lexicographic solver over every per-vehicle choice (test oracle).</summary>
     private sealed class EnumeratingSolver(bool returnUnknown = false) : ICandidateSelectionSolver
     {
         public CandidateSelectionProblem? LastProblem { get; private set; }

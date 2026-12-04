@@ -11,7 +11,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Application.Tests.Commitments;
 
-/// <summary>Builds a single-rider case that changes only drop-off ETA.</summary>
 internal static class CommitmentValidatorFixtures
 {
     internal static Fixture WithHardLimit(long? hardLimit, RideRequest? initialRequest = null)

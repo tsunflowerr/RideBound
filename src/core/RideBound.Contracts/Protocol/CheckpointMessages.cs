@@ -149,7 +149,6 @@ public static class CheckpointPayloadCodec
         return HashCanonicalContent(canonical, [], default);
     }
 
-    /// <summary>Hashes an empty checkpoint shell with the supplied canonical state bytes.</summary>
     public static Sha256Hex CalculateHash(
         CheckpointContent shell,
         IReadOnlyList<ReadOnlyMemory<byte>> canonicalOnlineState)
@@ -162,7 +161,6 @@ public static class CheckpointPayloadCodec
         return HashCanonicalContent(before, canonicalOnlineState, after);
     }
 
-    /// <summary>Encodes a checkpoint shell whose empty onlineState must be filled before sending.</summary>
     public static byte[] EncodeShell(Sha256Hex checkpointHash, CheckpointContent shell)
     {
         ArgumentNullException.ThrowIfNull(checkpointHash);
@@ -170,7 +168,6 @@ public static class CheckpointPayloadCodec
         return WritePayload(CurrentVersion, checkpointHash, shell);
     }
 
-    /// <summary>Returns the bytes before and after the empty onlineState object.</summary>
     public static (ReadOnlyMemory<byte> Before, ReadOnlyMemory<byte> After) SplitAtEmptyOnlineState(
         byte[] canonical)
     {

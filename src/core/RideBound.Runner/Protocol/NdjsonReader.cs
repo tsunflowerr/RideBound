@@ -15,10 +15,7 @@ public sealed record NdjsonReadResult(
     string? ErrorCode = null,
     string? ErrorMessage = null);
 
-/// <remarks>
-/// The UTF-8 byte limit includes a trailing CR. Oversized frames drain through LF.
-/// EOF before LF is an incomplete frame.
-/// </remarks>
+/// <remarks>CR counts toward the byte limit. Oversized frames drain through LF. EOF before LF is incomplete.</remarks>
 public sealed class NdjsonReader
 {
     public const int DefaultMaximumLineBytes = 1_048_576;

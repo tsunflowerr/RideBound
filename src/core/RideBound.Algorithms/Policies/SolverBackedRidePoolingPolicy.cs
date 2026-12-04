@@ -46,7 +46,6 @@ public sealed record SolverBackedPolicyDecisionResult
         RollingCostWitness witness) => new(null, witness);
 }
 
-/// <summary>Generates and filters C1 candidates, then independently validates the selected fleet plan.</summary>
 public sealed class SolverBackedRidePoolingPolicy
 {
     private readonly InsertionCandidateGenerator _generator;

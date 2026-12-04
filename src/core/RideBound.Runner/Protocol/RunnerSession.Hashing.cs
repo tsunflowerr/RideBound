@@ -14,7 +14,6 @@ public sealed partial class RunnerSession
 
     private readonly OnlineStateCanonicalCache _canonicalCache = new();
 
-    // The member names, including those in stateIdentityBefore, are in canonical ordinal order.
     private IReadOnlyList<ReadOnlyMemory<byte>> CreateCanonicalInputParts(byte[] canonicalBatch)
     {
         var identity = new CanonicalBuffer(160);

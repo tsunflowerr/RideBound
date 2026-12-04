@@ -11,7 +11,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Application.Tests.Commitments;
 
-/// <summary>Checks relocation with the real validator and ledger, including a slower receiver.</summary>
 public sealed class WaitingRiderRelocationValidatorTests
 {
     private const long Now = 1_000;
@@ -47,7 +46,6 @@ public sealed class WaitingRiderRelocationValidatorTests
     [Fact]
     public void A_move_that_delays_the_pickup_fails_the_ratchet_and_an_earlier_one_passes()
     {
-        // A 1 ms dwell before the pickup on v-2 makes the pickup 1 ms later than the kept route.
         var later = new CommitmentDecisionValidator().Validate(
             Moved(Decision(Policy(relocation: true)), receiverDwellBeforePickup: 1));
 
@@ -118,8 +116,6 @@ public sealed class WaitingRiderRelocationValidatorTests
     [Fact]
     public void A_half_move_without_the_reassignment_is_still_a_reassignment_violation()
     {
-        // Routes changed but the request still names the donor: the receiver carries a rider
-        // that is not its own, exactly as before relocation existed.
         var context = Decision(Policy(relocation: true));
         var run = context.CandidateState.Run
             .UpdateVehicleRoute(Donor, Replace(context.CandidateState.Run.Vehicles[Donor].Route, [])).Value!
@@ -158,7 +154,6 @@ public sealed class WaitingRiderRelocationValidatorTests
         new(new StopId("drop" + suffix), ApplicationTestData.NodeTwo, RouteStopKind.DropOff, requestId, new Duration(0)),
     ];
 
-    /// <summary>All riders wait on v-1 with open first promises. The candidate keeps the reduced state.</summary>
     private static CommitmentValidationContext Decision(CommitmentPolicy policy, RideRequest? second = null)
     {
         var request = ApplicationTestData.Request();
@@ -219,7 +214,6 @@ public sealed class WaitingRiderRelocationValidatorTests
             4);
     }
 
-    /// <summary>The candidate: v-1 cleared, the rider's stops on v-2 (with optional dwells), reassigned.</summary>
     private static CommitmentValidationContext Moved(
         CommitmentValidationContext context,
         long receiverDwellBeforePickup = 0,

@@ -386,8 +386,7 @@ public sealed class RideBoundRun
     }
 
     /// <summary>
-    /// Transfers a waiting rider by updating its assignment and both accepted sets atomically.
-    /// The donor route must already omit the rider and the receiver suffix must contain one pickup followed by one drop-off.
+    /// Transfers atomically after the donor drops both stops and the receiver has the ordered pickup/drop pair.
     /// </summary>
     public DomainResult<RideBoundRun> ReassignWaitingRequest(
         RequestId requestId,

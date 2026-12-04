@@ -7,7 +7,6 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Candidates;
 
-/// <summary>Capped selection covers edge endpoints, travel ties and missing arcs. Returned IDs are ordinal.</summary>
 public sealed class WaitingRiderRelocationTargetsTests
 {
     private const string AllOthers =

@@ -18,7 +18,6 @@ internal sealed class OnlineStateCanonicalCache
     public CanonicalSegments Travel(TravelTimeSnapshot snapshot) =>
         _travel.GetValue(snapshot, OnlineStateCanonicalizer.CanonicalizeTravelTimes);
 
-    // Each entity type has one projection, cached only while the entity is alive.
     public ReadOnlyMemory<byte> Entity<T>(T item, Action<CanonicalBuffer, T> write)
         where T : class
     {

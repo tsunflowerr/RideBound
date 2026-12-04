@@ -30,7 +30,6 @@ public sealed record HardVectorCandidateAssessmentResult
         CommitmentAssessmentWitness witness) => new(null, witness);
 }
 
-/// <summary>Filters candidates with the C1 commitment validator.</summary>
 public sealed class HardVectorCandidateAssessor
 {
     private readonly CommitmentDecisionValidator _validator = new();
@@ -70,7 +69,6 @@ public sealed class HardVectorCandidateAssessor
             var pruned = set.PrunedCandidates.ToList();
             var hardPruned = new List<CandidatePruneWitness>();
 
-            // Assess relocation halves together after the ordinary candidates.
             foreach (var candidate in set.Candidates
                          .Where(value => value.RelocationRole is null)
                          .OrderBy(
@@ -274,7 +272,6 @@ public sealed class HardVectorCandidateAssessor
         return result;
     }
 
-    // Validate one vehicle in the paired state.
     private CandidatePruneWitness? ValidatePair(
         CommitmentMechanismContext context,
         InsertionCandidate candidate,

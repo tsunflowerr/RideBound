@@ -2,11 +2,8 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Domain.Validation;
 
-/// <summary>
-/// Integrates projected travel across time-of-day bins using factors relative to the evaluation bin.
-/// The final factor is held after the profile ends. Arrival times round to the nearest millisecond, ties up.
-/// Follows the comparison emulator’s legF for planning only.
-/// </summary>
+/// <summary>Planning-only legF forecast using factors relative to the evaluation bin.</summary>
+/// <remarks>Holds the final factor past the profile. Arrival rounds to milliseconds, with ties up.</remarks>
 public sealed class TravelTimeForecast
 {
     // One step per crossed bin. At the minimum bin width, the step cap covers about 69 days.

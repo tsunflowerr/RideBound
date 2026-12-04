@@ -1,6 +1,5 @@
 namespace RideBound.Runner.Protocol;
 
-/// <summary>Writes a segmented NDJSON response.</summary>
 public sealed class StreamedResponse
 {
     private readonly IReadOnlyList<ReadOnlyMemory<byte>> _parts;

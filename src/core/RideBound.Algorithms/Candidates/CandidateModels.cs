@@ -15,15 +15,13 @@ public sealed record CandidateSchedule(
     IReadOnlyList<ScheduledStop> Stops,
     long OperationalCost);
 
-/// <summary>A relocation pairs one donor and one receiver for the same rider.</summary>
 public enum RelocationRole
 {
     Donor,
     Receiver,
 }
 
-/// <param name="RelocatedRequestId">The moved rider, or null for regular candidates.</param>
-/// <param name="RelocationRole">The donor or receiver role, present only for a moved rider.</param>
+/// <param name="RelocatedRequestId">Null for ordinary (non-relocation) candidates.</param>
 public sealed record InsertionCandidate(
     string CandidateId,
     VehicleId VehicleId,
@@ -55,10 +53,7 @@ public sealed record VehicleCandidateLoss(long ExplorationWorkUnits);
 /// <summary>Counts G2 search losses per eligible donor, separately from ordinary candidate losses.</summary>
 public sealed record RelocationCandidateLoss(VehicleId DonorVehicleId, long WorkUnits);
 
-/// <summary>
-/// A deadline already exceeded by the unchanged route under current travel times.
-/// Only the safety no-op may use the observed value as a relaxed bound.
-/// </summary>
+/// <summary>Active-route breach. Only the safety no-op can use the observed value as a bound.</summary>
 public sealed record ExogenousServiceQualityBreach(
     VehicleId VehicleId,
     RequestId RequestId,

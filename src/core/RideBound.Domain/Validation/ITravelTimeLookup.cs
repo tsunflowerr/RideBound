@@ -9,10 +9,7 @@ public interface ITravelTimeLookup
         NodeId toNodeId,
         out Duration travelTime);
 
-    /// <summary>
-    /// Returns the arrival time. The default adds travel time to departure.
-    /// <see cref="TravelTimeForecast"/> can integrate the leg across time-of-day bins.
-    /// </summary>
+    /// <summary>Defaults to departure plus travel time. Forecast lookups can integrate across bins.</summary>
     SimTime Arrive(
         SimTime evaluationTime,
         SimTime departure,

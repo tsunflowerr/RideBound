@@ -122,7 +122,6 @@ public sealed class ShadowAllocatorAllocateTests
             NetworkNodes: Enumerable.Range(0, count).ToDictionary(index => Nodes[index].Value, index => index));
     }
 
-    /// <summary>The staged state after the decision that opened r-2's first promise.</summary>
     private static (OnlineState State, PromiseProjection FirstPromise) State(
         ShadowAllocationClass coRiderClass,
         bool onEdge)
@@ -165,7 +164,6 @@ public sealed class ShadowAllocatorAllocateTests
         return (new OnlineState(run, travel, 3, travel.SnapshotHash, ledger), firstPromise);
     }
 
-    /// <summary>The documented context (ShadowAllocator summary), built without the allocator.</summary>
     private static ShareabilityContext Context(
         OnlineState state,
         PromiseProjection firstPromise,
@@ -177,8 +175,7 @@ public sealed class ShadowAllocatorAllocateTests
         var times = new RouteScheduleProjector()
             .Project(state.Run, vehicle, vehicle.Route, state.TravelTimes!, now)
             .Schedule!.Stops.Select(stop => (double)stop.ServiceStartTime.Milliseconds).ToArray();
-        // Promised pickups have zero headroom. The new drop keeps physical headroom.
-        // The earlier drop is also capped by its remaining allowance (zero if guaranteed).
+        // Promised pickup headroom is zero. The earlier drop uses its remaining allowance.
         var allowance = coRiderClass == ShadowAllocationClass.Guaranteed
             ? 0
             : CommitmentPolicy.SlackProportionalLimit(firstPromise, new Duration(MaxRide), 1000);
@@ -221,7 +218,6 @@ public sealed class ShadowAllocatorAllocateTests
             Oracle: false);
     }
 
-    // The rest of the 3,000 ms edge n-0 -> n-1 at 400 permille, rounded up: 1,800 ms.
     private static long RemainingOfEdge() => 1_800;
 
     private static TravelTimeSnapshot Travel()

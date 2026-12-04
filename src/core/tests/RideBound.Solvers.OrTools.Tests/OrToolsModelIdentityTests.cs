@@ -60,7 +60,6 @@ public sealed class OrToolsModelIdentityTests
         Assert.Equal(archived.Error, indexed.Error);
     }
 
-    /// <summary>Compares the archived fresh build with both indexed build and incremental extension.</summary>
     private static int AssertSameModels(CandidateSelectionProblem problem, int seed)
     {
         var index = new OrToolsCandidateSelectionSolver.ModelIndex(problem);

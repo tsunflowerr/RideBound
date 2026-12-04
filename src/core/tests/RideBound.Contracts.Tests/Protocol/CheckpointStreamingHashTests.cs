@@ -5,7 +5,6 @@ using RideBound.Contracts.Serialization;
 
 namespace RideBound.Contracts.Tests.Protocol;
 
-/// <summary>Checks that streamed checkpoint bytes match the canonical envelope.</summary>
 public sealed class CheckpointStreamingHashTests
 {
     [Theory]

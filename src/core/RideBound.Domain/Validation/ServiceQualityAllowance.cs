@@ -2,7 +2,6 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Domain.Validation;
 
-/// <summary>A service-quality deadline missed by the unchanged route under the current travel snapshot.</summary>
 public sealed record ServiceQualityBreach
 {
     public ServiceQualityBreach(
@@ -46,8 +45,8 @@ public sealed record ServiceQualityBreach
 }
 
 /// <summary>
-/// Relaxes pickup and ride-time bounds to the larger of the contract and the unchanged route’s observed value.
-/// Structural checks stay strict. Candidate generation applies this relief only to the safety no-op (ADR-045/047).
+/// Keeps the larger contractual or observed bound and preserves structural checks.
+/// Candidate generation gives this relief only to the safety no-op.
 /// </summary>
 public sealed class ServiceQualityAllowance
 {
@@ -84,7 +83,6 @@ public sealed class ServiceQualityAllowance
                 .Order(StringComparer.Ordinal));
     }
 
-    /// <summary>Uses the published contractual bounds when no active-route probe supplies an allowance.</summary>
     public static ServiceQualityAllowance Strict { get; } = new(NoBreaches);
 
     /// <summary>Observed exogenous breaches, ordered by request then dimension. Empty for strict validation.</summary>
@@ -106,20 +104,17 @@ public sealed class ServiceQualityAllowance
         return ordered.Length == 0 ? Strict : new ServiceQualityAllowance(ordered);
     }
 
-    /// <summary>Returns the greater of the contractual ride-time limit and the observed allowance, when present.</summary>
     public long MaxRideTimeBound(RequestId requestId, long contractualMilliseconds) =>
         _maxRideTimeMs.TryGetValue(requestId, out var relaxed)
             ? Math.Max(contractualMilliseconds, relaxed)
             : contractualMilliseconds;
 
-    /// <summary>Returns the greater of the contractual pickup deadline and any observed allowance.</summary>
     public long LatestPickupBound(RequestId requestId, long contractualMilliseconds) =>
         _latestPickupMs.TryGetValue(requestId, out var relaxed)
             ? Math.Max(contractualMilliseconds, relaxed)
             : contractualMilliseconds;
 }
 
-/// <summary>Reports active-route service allowances or the structural violation that prevented the probe.</summary>
 public sealed record ServiceQualityProbeResult(
     PhysicalViolationWitness? Witness,
     ServiceQualityAllowance Allowance)

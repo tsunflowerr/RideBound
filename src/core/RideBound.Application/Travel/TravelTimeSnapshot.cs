@@ -34,12 +34,9 @@ public sealed class TravelTimeSnapshot : ITravelTimeLookup
 
     public IReadOnlyDictionary<TravelArc, Duration> TravelTimes => _travelTimes;
 
-    /// <summary>
-    /// Null uses static times. This planning forecast is excluded from snapshot identity and canonical state.
-    /// </summary>
+    /// <summary>Null uses static times. Forecasts are excluded from snapshot identity and canonical state.</summary>
     public TravelTimeForecast? Forecast { get; }
 
-    /// <summary>The same snapshot (shared arcs) with the given planning forecast.</summary>
     public TravelTimeSnapshot WithForecast(TravelTimeForecast? forecast) =>
         new(this, forecast);
 

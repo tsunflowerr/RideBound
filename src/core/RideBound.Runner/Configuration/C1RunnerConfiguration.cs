@@ -65,7 +65,6 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
         return Read(root, root, ConfigurationHash(canonical));
     }
 
-    /// <summary>Reads the C1 commitment settings and dispatch settings from separate files.</summary>
     public static C1RunnerConfiguration DecodeSeparated(
         ReadOnlySpan<byte> commitmentJson, ReadOnlySpan<byte> dispatchJson)
     {

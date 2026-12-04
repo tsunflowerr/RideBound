@@ -116,7 +116,6 @@ public sealed class RollingCostPolicy
             return RollingCostDecisionResult.Failure(selected.Witness!);
         }
 
-        // Return the proposed state that passed the executor's independent validation.
         return RollingCostDecisionResult.Success(
             validator.Decision! with
             {

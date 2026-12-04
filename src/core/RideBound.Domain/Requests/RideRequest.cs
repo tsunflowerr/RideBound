@@ -162,7 +162,6 @@ public sealed record RideRequest
             ? Success(RequestLifecycle.WaitingPickup, AssignedVehicleId)
             : InvalidTransition(RequestLifecycle.WaitingPickup);
 
-    /// <summary>Changes the assigned vehicle of a confirmed waiting rider while keeping its lifecycle state.</summary>
     public DomainResult<RideRequest> ReassignWaiting(VehicleId receiverVehicleId)
     {
         if (Lifecycle != RequestLifecycle.WaitingPickup)
@@ -200,7 +199,6 @@ public sealed record RideRequest
     public DomainResult<RideRequest> Board(VehicleId vehicleId, SimTime pickupTime) =>
         BoardCore(vehicleId, pickupTime, allowLatePickup: false, validatePickupWindow: false);
 
-    /// <summary>Checks the pickup window and can accept a boarding past the latest pickup.</summary>
     public DomainResult<RideRequest> Board(
         VehicleId vehicleId,
         SimTime pickupTime,

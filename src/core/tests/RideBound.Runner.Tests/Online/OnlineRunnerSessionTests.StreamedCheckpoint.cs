@@ -50,7 +50,6 @@ public sealed partial class OnlineRunnerSessionTests
             entry.GetProperty("budgetAfter").EnumerateObject().Select(value => value.Name));
         Assert.Equal(263, state.GetProperty("travelTimes").GetProperty("arcs").GetArrayLength());
 
-        // The conventional path serializes the complete decoded state in one envelope.
         var hash = CheckpointPayloadCodec.CalculateHash(checkpoint.Content);
         using var conventionalPayload = JsonDocument.Parse(
             CheckpointPayloadCodec.Encode(checkpoint with { CheckpointHash = hash }));

@@ -1,12 +1,8 @@
 namespace RideBound.Algorithms.Shareability;
 
-/// <summary>Zone weights lambda_z / |N_z| for origins and destinations, indexed by zone.</summary>
 public sealed record ZoneWeights(IReadOnlyList<double> Origin, IReadOnlyList<double> Destination);
 
-/// <summary>
-/// Smoothed origin and destination rates in requests per second, following lambda.js.
-/// Causal rates use completed intervals. Oracle rates use the current interval. Counts include rejected riders.
-/// </summary>
+/// <summary>Rates follow lambda.js in requests per second, including rejected riders.</summary>
 public sealed class ZoneDemandRates
 {
     public const double DefaultIntervalMilliseconds = 600_000;
@@ -52,10 +48,8 @@ public sealed class ZoneDemandRates
 
     public double IntervalMilliseconds { get; }
 
-    /// <summary>1 when the origin prior was empty and the uniform fallback was used.</summary>
     public int OriginFallbacks { get; }
 
-    /// <summary>1 when the destination prior was empty and the uniform fallback was used.</summary>
     public int DestinationFallbacks { get; }
 
     public int ObservedIntervals => observedOrigin.Length;

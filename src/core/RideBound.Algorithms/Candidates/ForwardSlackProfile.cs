@@ -10,8 +10,7 @@ using RideBound.Domain.Vehicles;
 namespace RideBound.Algorithms.Candidates;
 
 /// <summary>
-/// Certifies a pure delay for a fixed route and pickup schedule. Null means unbounded.
-/// The physical validator still decides feasibility when a delay exceeds this bound.
+/// Certifies pure delay on a fixed schedule. Null means unbounded. Larger delays need physical validation.
 /// </summary>
 public sealed record ForwardSlackProfile(
     CandidateSchedule Schedule,
@@ -49,7 +48,6 @@ public sealed record ForwardSlackProfileBuildResult
 
 public interface IForwardSlackProfileBuilder
 {
-    /// <param name="serviceQuality">Deadline allowance shared with physical validation. Null selects strict deadlines.</param>
     ForwardSlackProfileBuildResult Build(
         OnlineState state,
         VehicleState vehicle,
@@ -229,7 +227,6 @@ public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
             message);
 }
 
-/// <summary>Keys the slack cache by snapshots, exact route structure and deadline allowance.</summary>
 public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
 {
     private readonly int _hash;
@@ -265,7 +262,6 @@ public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
 
     public string TravelSnapshotHash { get; }
 
-    /// <summary>Separates certificates built under different deadline allowances.</summary>
     public string ServiceQualityDigest { get; }
 
     public static ForwardSlackCacheKey Create(
@@ -317,7 +313,6 @@ public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
             && RoutesEqual(Route, other.Route);
     }
 
-    /// <summary>Matches terminal inputs without allocating a second key.</summary>
     internal bool Matches(
         OnlineState state,
         VehicleState vehicle,

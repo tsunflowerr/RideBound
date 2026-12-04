@@ -7,8 +7,6 @@ using RideBound.Domain.Routes;
 
 namespace RideBound.Algorithms.Shareability;
 
-/// <summary>Per-cell inputs for Shadow Control. Scores at or below the threshold are guaranteed.</summary>
-/// <param name="NetworkNodes">Maps runner node IDs to free-flow network indices.</param>
 public sealed record ShadowAllocationInputs(
     ShareabilityNetwork Network,
     double Kappa,
@@ -25,10 +23,7 @@ public sealed record ShadowAllocationInputs(
     long BinMilliseconds,
     IReadOnlyDictionary<string, int> NetworkNodes);
 
-/// <summary>
-/// Scores first promises using the assigned vehicle's projected route and remaining commitment allowances.
-/// Zone rates count all revealed requests and weight completed intervals.
-/// </summary>
+/// <summary>Scores first promises with causal rates from completed intervals and all revealed requests.</summary>
 public sealed class ShadowAllocator
 {
     private readonly ShadowAllocationInputs _inputs;

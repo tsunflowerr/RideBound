@@ -346,7 +346,6 @@ public sealed class VehicleState
                 route.Failure.Dimension);
     }
 
-    /// <summary>Removes a transferred rider from the accepted set after the donor route has been updated.</summary>
     public DomainResult<VehicleState> Release(RequestId requestId)
     {
         if (OnboardRequestIds.Contains(requestId)

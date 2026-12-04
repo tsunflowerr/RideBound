@@ -6,10 +6,7 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Candidates;
 
-/// <summary>
-/// One waiting rider that may leave <see cref="Donor"/>: its own pickup and drop stops, and the
-/// donor's mutable suffix without them (the root of every donor candidate).
-/// </summary>
+/// <summary>A donor seed holds the rider's stop pair and the suffix it leaves behind.</summary>
 public sealed record WaitingRiderRelocationSeed(
     RideRequest Request,
     VehicleState Donor,
@@ -17,10 +14,7 @@ public sealed record WaitingRiderRelocationSeed(
     RouteStop DropOff,
     IReadOnlyList<RouteStop> DonorSuffix);
 
-/// <summary>
-/// Builds donor and receiver routes for confirmed waiting riders with both stops in the mutable suffix.
-/// <see cref="InsertionCandidateGenerator"/> handles validation, work limits and identities.
-/// </summary>
+/// <summary>Builds mutable donor and receiver routes. The generator owns validation and work limits.</summary>
 public sealed class WaitingRiderRelocationBuilder
 {
     /// <summary>The seed of every eligible waiting rider of the donor, by pickup index then ordinal id.</summary>
@@ -63,8 +57,7 @@ public sealed class WaitingRiderRelocationBuilder
     }
 
     /// <summary>
-    /// Returns receivers in ordinal ID order. The cap selects by travel time from the vehicle node or edge end
-    /// to the rider origin, then by ordinal ID. Missing arcs rank last.
+    /// Caps by travel time from the node or edge end to pickup. Missing arcs rank last. Returns IDs in ordinal order.
     /// </summary>
     public IReadOnlyList<VehicleState> Targets(
         OnlineState state,
@@ -96,7 +89,6 @@ public sealed class WaitingRiderRelocationBuilder
             .ToArray();
     }
 
-    /// <summary>Every (pickup, drop) insertion of the rider's own stops into the receiver's suffix.</summary>
     public static IEnumerable<RoutePlan> ReceiverRoutes(
         VehicleState receiver,
         RouteStop pickup,
@@ -159,7 +151,6 @@ public sealed class WaitingRiderRelocationBuilder
         throw new InvalidOperationException("An eligible rider must have both stops in the mutable suffix.");
     }
 
-    /// <summary>Requires one mutable pickup and drop-off for the rider and no frozen stop.</summary>
     private static bool HasExactMutablePair(
         RoutePlan route,
         RequestId requestId)

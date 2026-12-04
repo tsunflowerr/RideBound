@@ -9,7 +9,6 @@ public enum CandidateSelectionObjectiveSense
     Maximize,
 }
 
-/// <summary>One lexicographic objective level, summed across the selected options.</summary>
 public sealed record CandidateSelectionObjectiveLevel(
     string Name,
     CandidateSelectionObjectiveSense Sense);
@@ -25,7 +24,6 @@ public sealed record CandidateSelectionOption(
     RequestId? RelocationOut = null,
     RequestId? RelocationIn = null);
 
-/// <summary>Canonicalizes solver inputs and preserves lexicographic objective order.</summary>
 public sealed class CandidateSelectionProblem
 {
     private CandidateSelectionProblem(

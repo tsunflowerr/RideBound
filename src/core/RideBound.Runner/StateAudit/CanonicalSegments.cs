@@ -1,6 +1,5 @@
 namespace RideBound.Runner.StateAudit;
 
-/// <summary>Ordered canonical JSON byte ranges and their combined length.</summary>
 internal sealed class CanonicalSegments(IReadOnlyList<ReadOnlyMemory<byte>> parts, long length)
 {
     public IReadOnlyList<ReadOnlyMemory<byte>> Parts { get; } = parts;

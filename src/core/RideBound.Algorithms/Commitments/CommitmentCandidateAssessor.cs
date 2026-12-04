@@ -10,5 +10,4 @@ public sealed record CommitmentMechanismContext(
     string PublicationScope,
     long SourceEventSequence);
 
-/// <summary>The error code and message of a failed C1 candidate assessment.</summary>
 public sealed record CommitmentAssessmentWitness(string Code, string Message);

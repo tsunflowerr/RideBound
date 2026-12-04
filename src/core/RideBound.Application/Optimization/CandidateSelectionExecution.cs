@@ -2,7 +2,11 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Application.Optimization;
 
-/// <summary>Separate deterministic budgets for generation, validation and solving.</summary>
+/// <summary>
+/// Keeps candidate generation, semantic validation and solver search budgets
+/// separate. Observed wall time is deliberately absent: deterministic work is
+/// the only input allowed to change a replay outcome.
+/// </summary>
 public sealed class DeterministicCandidateSelectionExecutionBudget
 {
     private DeterministicCandidateSelectionExecutionBudget(
@@ -47,6 +51,9 @@ public sealed class DeterministicCandidateSelectionExecutionBudget
     }
 }
 
+/// <summary>
+/// Audited generation and validation work produced before selection.
+/// </summary>
 public sealed class CandidateSelectionPreSolveAccounting
 {
     private CandidateSelectionPreSolveAccounting(
@@ -75,7 +82,8 @@ public sealed class CandidateSelectionPreSolveAccounting
                 or > DomainLimits.MaxCanonicalInteger
             || consumedValidationWorkUnits > budget.MaximumValidationWorkUnits)
         {
-            // Preserve the published error text for an over-budget decision.
+            // The message predates the removal of the candidate-loss digest and is kept
+            // byte for byte: it reaches the error frame of an over-budget decision.
             return DomainResult<CandidateSelectionPreSolveAccounting>.Fail(
                 CandidateSelectionFailureCodes.InvalidExecutionAccounting,
                 "Pre-solve counters must fit their stage budgets and candidate loss requires a stable digest.",
@@ -120,6 +128,11 @@ public sealed record CandidateSelectionValidationResult
     }
 }
 
+/// <summary>
+/// Implementations must perform the independent semantic/full-state validation
+/// appropriate to their publication boundary. Model feasibility alone is not a
+/// substitute for this check.
+/// </summary>
 public interface ICandidateSelectionSolutionValidator
 {
     CandidateSelectionValidationResult Validate(
@@ -150,7 +163,11 @@ public sealed record CandidateSelectionExecutionResult(
     CandidateSelectionSolveResult SolveResult,
     CandidateSelectionExecutionDiagnostics Diagnostics);
 
-/// <summary>Validates the solver incumbent and each fallback before publication.</summary>
+/// <summary>
+/// Executes the solver and a deterministic, independently validated fallback
+/// portfolio. It never uses an unvalidated incumbent and never fabricates an
+/// incident-recovery result.
+/// </summary>
 public sealed class SafeCandidateSelectionExecutor
 {
     private readonly ICandidateSelectionSolver _solver;

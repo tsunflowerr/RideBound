@@ -177,8 +177,7 @@ public sealed class SolverBackedRidePoolingPolicy
                     applied.Decision!.ProposedState,
                     context.Policies,
                     context.PublicationScope,
-                    context.SourceEventSequence,
-                    RevisionReasonCode: "WP4_SOLVER_SELECTION"));
+                    context.SourceEventSequence));
             if (!validated.IsValid)
             {
                 return CandidateSelectionValidationResult.Invalid(

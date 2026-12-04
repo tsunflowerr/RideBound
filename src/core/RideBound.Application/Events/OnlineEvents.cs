@@ -1,5 +1,6 @@
 using RideBound.Application.Travel;
 using RideBound.Domain.Common;
+using RideBound.Domain.Incidents;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Vehicles;
 

@@ -138,7 +138,13 @@ public sealed record CommitmentLedgerAppendResult
                 dimension));
 }
 
-/// <remarks>Sort histories explicitly when order matters. Appends share unchanged histories.</remarks>
+/// <remarks>
+/// The ledger is persistent. Each append shares the unchanged histories and keeps the
+/// set of every publication identifier, so an append does not rebuild the history map or scan
+/// every entry of every rider for a duplicate publication (on a Via job, 79,000 entries and about
+/// 27 appends per decision). The enumeration order of <see cref="Histories"/> is
+/// unspecified (hash order of the request identifiers); every reader sorts or looks up by key.
+/// </remarks>
 public sealed class CommitmentLedger
 {
     private readonly ImmutableDictionary<RequestId, RiderCommitmentHistory> _histories;
@@ -158,7 +164,10 @@ public sealed class CommitmentLedger
     public IReadOnlyDictionary<RequestId, RiderCommitmentHistory> Histories =>
         _histories;
 
-    /// <summary>Shadow classes are fixed at first promise. The map stays empty when Shadow is disabled (ADR-089).</summary>
+    /// <summary>
+    /// Shadow Control class of every rider with a promise, frozen at its first promise; empty
+    /// unless a shadow-allocated policy runs (the canonical state then has no shadowAllocations member).
+    /// </summary>
     public IReadOnlyDictionary<RequestId, ShadowAllocation> ShadowAllocations =>
         _shadowAllocations;
 
@@ -167,6 +176,7 @@ public sealed class CommitmentLedger
         ImmutableHashSet.Create<string>(StringComparer.Ordinal),
         ImmutableDictionary<RequestId, ShadowAllocation>.Empty);
 
+    /// <summary>Records the class of a rider whose initial promise is in this ledger; once only.</summary>
     public CommitmentLedger WithShadowAllocation(RequestId requestId, ShadowAllocation allocation)
     {
         ArgumentNullException.ThrowIfNull(allocation);
@@ -299,6 +309,7 @@ public sealed class CommitmentLedger
                 "promiseVersion");
         }
 
+        // A revision is charged by its decision-induced delta.
         var after = current.BudgetAfter.Add(deltas.DecisionInduced);
 
         if (!after.IsSuccess)
@@ -335,6 +346,8 @@ public sealed class CommitmentLedger
                 _shadowAllocations));
     }
 
+    // Every entry enters the ledger through OpenInitial or AppendRevision, which add its
+    // publication identifier here, so this is the set of every entry's identifier.
     private bool ContainsPublication(string publicationId) =>
         _publicationIds.Contains(publicationId);
 

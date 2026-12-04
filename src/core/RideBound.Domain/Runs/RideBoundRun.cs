@@ -284,26 +284,7 @@ public sealed class RideBoundRun
         VehicleId vehicleId,
         RequestId requestId,
         PlanVersion planVersion,
-        SimTime pickupTime) =>
-        BoardCore(vehicleId, requestId, planVersion, pickupTime,
-            allowLatePickup: false, validatePickupWindow: false);
-
-    public DomainResult<RideBoundRun> Board(
-        VehicleId vehicleId,
-        RequestId requestId,
-        PlanVersion planVersion,
-        SimTime pickupTime,
-        bool allowLatePickup) =>
-        BoardCore(vehicleId, requestId, planVersion, pickupTime,
-            allowLatePickup, validatePickupWindow: true);
-
-    private DomainResult<RideBoundRun> BoardCore(
-        VehicleId vehicleId,
-        RequestId requestId,
-        PlanVersion planVersion,
-        SimTime pickupTime,
-        bool allowLatePickup,
-        bool validatePickupWindow)
+        SimTime pickupTime)
     {
         if (!TryGetRequestAndVehicle(
                 requestId,
@@ -315,9 +296,7 @@ public sealed class RideBoundRun
             return failure!;
         }
 
-        var boardedRequest = validatePickupWindow
-            ? request!.Board(vehicleId, pickupTime, allowLatePickup)
-            : request!.Board(vehicleId, pickupTime);
+        var boardedRequest = request!.Board(vehicleId, pickupTime);
         var boardedVehicle = vehicle!.Board(
             requestId,
             request.PartySize,
@@ -386,7 +365,10 @@ public sealed class RideBoundRun
     }
 
     /// <summary>
-    /// Transfers atomically after the donor drops both stops and the receiver has the ordered pickup/drop pair.
+    /// Moves one waiting rider from its vehicle (donor) to <paramref name="receiverVehicleId"/>
+    /// in one step: the request's assignment and both accepted sets change together. Both
+    /// routes must already be applied: the donor route has no remaining stop of the rider and
+    /// the receiver's mutable suffix has its pickup before its drop, once each.
     /// </summary>
     public DomainResult<RideBoundRun> ReassignWaitingRequest(
         RequestId requestId,

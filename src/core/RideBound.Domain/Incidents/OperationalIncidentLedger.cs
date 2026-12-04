@@ -4,6 +4,11 @@ using RideBound.Domain.Validation;
 
 namespace RideBound.Domain.Incidents;
 
+/// <summary>
+/// A rider observed boarding after the latest pickup of the accepted
+/// window. The window is not relaxed: the record keeps both times, and the gap is a service
+/// violation of its own, separate from commitment breaches.
+/// </summary>
 public sealed record ObservedLatePickup
 {
     public ObservedLatePickup(
@@ -291,7 +296,7 @@ public sealed class OperationalIncidentLedger
 
     public IReadOnlyList<CommitmentBreachRecord> Breaches => _breaches;
 
-    /// <summary>Late pickups in recording order, at most one per rider.</summary>
+    /// <summary>Late boardings in recording order; at most one per rider.</summary>
     public IReadOnlyList<ObservedLatePickup> LatePickups => _latePickups;
 
     public IncidentLedgerResult RecordLatePickup(ObservedLatePickup latePickup)
@@ -331,7 +336,9 @@ public sealed class OperationalIncidentLedger
         }
 
         return IncidentLedgerResult.Success(
-            new OperationalIncidentLedger(_breaches.Append(breach), _latePickups));
+            new OperationalIncidentLedger(
+                _breaches.Append(breach),
+                _latePickups));
     }
 }
 

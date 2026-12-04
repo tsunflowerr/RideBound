@@ -154,7 +154,7 @@ public sealed partial class RunnerSession
     }
 
     private EventReductionCoordinator CreateOnlineCoordinator(OnlineState state) =>
-        new(state, new EventReducer(recordLatePickups: _c1Configuration is not null));
+        new(state);
 
     private sealed record OnlineDecisionBuildResult(
         Sha256Hex? StateAfterHash,

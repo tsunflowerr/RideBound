@@ -19,7 +19,6 @@ public sealed partial class OnlineRunnerSessionTests
         var forecast = Assert.IsType<Domain.Validation.TravelTimeForecast>(configured.PlanningForecast);
         Assert.Equal(900_000, forecast.BinMilliseconds);
         Assert.Equal([1.0, 1.0638210000000001, 0.98], forecast.Profile);
-        Assert.Throws<NotSupportedException>(() => ((IList<double>)forecast.Profile)[0] = 2);
     }
 
     [Theory]

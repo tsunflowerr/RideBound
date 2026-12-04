@@ -162,6 +162,10 @@ public sealed record RideRequest
             ? Success(RequestLifecycle.WaitingPickup, AssignedVehicleId)
             : InvalidTransition(RequestLifecycle.WaitingPickup);
 
+    /// <summary>
+    /// Moves a confirmed waiting rider to another vehicle (waiting-rider relocation). An
+    /// offered, onboard or terminal rider never moves, and the lifecycle is unchanged.
+    /// </summary>
     public DomainResult<RideRequest> ReassignWaiting(VehicleId receiverVehicleId)
     {
         if (Lifecycle != RequestLifecycle.WaitingPickup)
@@ -196,20 +200,14 @@ public sealed record RideRequest
             ? Success(RequestLifecycle.CancelledAfterAcceptance, AssignedVehicleId)
             : InvalidTransition(RequestLifecycle.CancelledAfterAcceptance);
 
-    public DomainResult<RideRequest> Board(VehicleId vehicleId, SimTime pickupTime) =>
-        BoardCore(vehicleId, pickupTime, allowLatePickup: false, validatePickupWindow: false);
-
+    /// <summary>
+    /// A boarding after the latest pickup is accepted as an observed fact; the
+    /// accepted window is left unchanged, so the caller records the gap as a separate
+    /// service violation. A boarding before the earliest pickup is rejected.
+    /// </summary>
     public DomainResult<RideRequest> Board(
         VehicleId vehicleId,
-        SimTime pickupTime,
-        bool allowLatePickup) =>
-        BoardCore(vehicleId, pickupTime, allowLatePickup, validatePickupWindow: true);
-
-    private DomainResult<RideRequest> BoardCore(
-        VehicleId vehicleId,
-        SimTime pickupTime,
-        bool allowLatePickup,
-        bool validatePickupWindow)
+        SimTime pickupTime)
     {
         if (Lifecycle != RequestLifecycle.WaitingPickup)
         {
@@ -225,9 +223,7 @@ public sealed record RideRequest
                 "vehicleId");
         }
 
-        if (validatePickupWindow
-            && (pickupTime.Milliseconds < EarliestPickup.Milliseconds
-                || !allowLatePickup && pickupTime.Milliseconds > LatestPickup.Milliseconds))
+        if (pickupTime.Milliseconds < EarliestPickup.Milliseconds)
         {
             return DomainResult<RideRequest>.Fail(
                 RequestFailureCodes.PickupTimeOutsideWindow,

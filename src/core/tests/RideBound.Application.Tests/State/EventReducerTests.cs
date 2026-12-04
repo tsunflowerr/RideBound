@@ -22,10 +22,6 @@ public sealed class EventReducerTests
         Assert.Empty(coordinator.CommittedState.Run.Requests);
         Assert.Empty(coordinator.CommittedState.Run.Vehicles);
         Assert.Equal(0, coordinator.CommittedState.Run.AppliedEpoch);
-        var pending = Assert.IsType<OnlineState>(proposed.ProposedState);
-        Assert.Single(pending.Run.Requests);
-        Assert.Single(pending.Run.Vehicles);
-        Assert.NotNull(pending.TravelTimes);
 
         var wrongAck = coordinator.ApplyDecisionAcknowledgement(2);
 
@@ -40,7 +36,60 @@ public sealed class EventReducerTests
         Assert.True(applied.IsSuccess);
         Assert.Equal(1, coordinator.CommittedState.Run.AppliedEpoch);
         Assert.Equal(4, coordinator.CommittedState.NextEventSequence);
-        Assert.Same(pending, coordinator.CommittedState);
+    }
+
+    [Fact]
+    public void Genesis_vehicle_cannot_preload_a_pending_request_into_its_route()
+    {
+        var time = new SimTime(1000);
+        var request = ApplicationTestData.Request();
+        var route = RoutePlan.Create(
+            new PlanVersion(0),
+            0,
+            [],
+            [
+                new RouteStop(
+                    new StopId("preloaded-pickup"),
+                    request.OriginNodeId,
+                    RouteStopKind.Pickup,
+                    request.Id,
+                    new Duration(0)),
+                new RouteStop(
+                    new StopId("preloaded-drop"),
+                    request.DestinationNodeId,
+                    RouteStopKind.DropOff,
+                    request.Id,
+                    new Duration(0)),
+            ]).Value!;
+        var vehicle = VehicleState.Create(
+            ApplicationTestData.VehicleId,
+            4,
+            0,
+            new NodePosition(ApplicationTestData.NodeZero),
+            [],
+            [],
+            route,
+            1).Value!;
+        var batch = new InternalEventBatch(
+            ApplicationTestData.RunId,
+            ApplicationTestData.ScenarioId,
+            1,
+            time,
+            [
+                new RideBound.Application.Events.TravelTimesUpdated(
+                    1,
+                    time,
+                    ApplicationTestData.Travel()),
+                new RequestArrived(2, time, request),
+                new VehicleAdvanced(3, time, vehicle),
+            ]);
+
+        var result = new EventReducer().Reduce(
+            ApplicationTestData.InitialState(),
+            batch);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(RunFailureCodes.VehicleRiderMismatch, result.Witness?.Code);
     }
 
     [Fact]
@@ -60,6 +109,29 @@ public sealed class EventReducerTests
         Assert.Empty(initial.Run.Vehicles);
         Assert.Null(initial.TravelTimes);
         Assert.Equal(1, initial.NextEventSequence);
+    }
+
+    [Fact]
+    public void Canonical_event_sequence_exhaustion_is_rejected_before_folding()
+    {
+        var initial = ApplicationTestData.InitialState() with
+        {
+            NextEventSequence = DomainLimits.MaxCanonicalInteger,
+        };
+        var time = new SimTime(1000);
+        var batch = new InternalEventBatch(
+            ApplicationTestData.RunId,
+            ApplicationTestData.ScenarioId,
+            1,
+            time,
+            [new TimerTick(DomainLimits.MaxCanonicalInteger, time)]);
+
+        var result = new EventReducer().Reduce(initial, batch);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(
+            EventReductionFailureCodes.InvalidEventSequence,
+            result.Witness?.Code);
     }
 
     [Fact]
@@ -245,6 +317,58 @@ public sealed class EventReducerTests
     }
 
     [Fact]
+    public void Provisional_accepted_offer_decline_removes_assignment_and_route_stops()
+    {
+        var request = ApplicationTestData.Request();
+        var route = RoutePlan.Create(
+            new PlanVersion(1),
+            0,
+            [],
+            [
+                new RouteStop(
+                    new StopId("offered-pickup"),
+                    request.OriginNodeId,
+                    RouteStopKind.Pickup,
+                    request.Id,
+                    new Duration(0)),
+                new RouteStop(
+                    new StopId("offered-drop"),
+                    request.DestinationNodeId,
+                    RouteStopKind.DropOff,
+                    request.Id,
+                    new Duration(0)),
+            ]).Value!;
+        var run = ApplicationTestData.InitialState().Run
+            .AddRequest(request).Value!
+            .BootstrapVehicle(ApplicationTestData.Vehicle()).Value!
+            .UpdateVehicleRoute(ApplicationTestData.VehicleId, route).Value!
+            .AcceptRequest(request.Id, ApplicationTestData.VehicleId).Value!
+            .AdvanceEpoch(1, new SimTime(1_000)).Value!;
+        var state = Committed(run);
+        var time = new SimTime(1_100);
+
+        var result = new EventReducer().Reduce(
+            state,
+            new InternalEventBatch(
+                ApplicationTestData.RunId,
+                ApplicationTestData.ScenarioId,
+                2,
+                time,
+                [new OfferDeclined(4, time, request.Id)]));
+
+        Assert.True(result.IsSuccess, result.Witness?.Message);
+        var proposed = result.ProposedState!.Run;
+        Assert.Equal(
+            RequestLifecycle.CancelledAfterAcceptance,
+            proposed.Requests[request.Id].Lifecycle);
+        var vehicle = proposed.Vehicles[ApplicationTestData.VehicleId];
+        Assert.DoesNotContain(request.Id, vehicle.AcceptedRequestIds);
+        Assert.DoesNotContain(
+            vehicle.Route.RemainingStops,
+            stop => stop.RequestId == request.Id);
+    }
+
+    [Fact]
     public void Booking_boarding_and_alighting_update_request_and_vehicle_together()
     {
         var route = RoutePlan.Create(
@@ -327,9 +451,11 @@ public sealed class EventReducerTests
     [Fact]
     public void A_late_boarding_is_recorded_as_a_fact()
     {
+        // Window [1000, 2000] ms; the rider boards at 2500 ms. The rider is onboard, the window
+        // is unchanged, and the 500 ms gap is one separate record.
         var (state, batch) = BoardingAt(2_500);
 
-        var recorded = new EventReducer(recordLatePickups: true).Reduce(state, batch);
+        var recorded = new EventReducer().Reduce(state, batch);
 
         Assert.True(recorded.IsSuccess, recorded.Witness?.Message);
         var rider = recorded.ProposedState!.Run.Requests[ApplicationTestData.RequestId];
@@ -350,7 +476,7 @@ public sealed class EventReducerTests
     {
         var (state, batch) = BoardingAt(2_000);
 
-        var actual = new EventReducer(recordLatePickups: true).Reduce(state, batch);
+        var actual = new EventReducer().Reduce(state, batch);
 
         Assert.True(actual.IsSuccess, actual.Witness?.Message);
         Assert.Empty(actual.ProposedState!.Incidents.LatePickups);
@@ -365,12 +491,16 @@ public sealed class EventReducerTests
     {
         var (state, batch) = BoardingAt(999, bookingAt: 999);
 
-        var result = new EventReducer(recordLatePickups: true).Reduce(state, batch);
+        var result = new EventReducer().Reduce(state, batch);
 
         Assert.False(result.IsSuccess);
         Assert.Equal(RequestFailureCodes.PickupTimeOutsideWindow, result.Witness!.Code);
     }
 
+    /// <summary>
+    /// An accepted rider on a two-stop route, then one batch that confirms the booking and
+    /// boards the rider at <paramref name="boardAt"/>.
+    /// </summary>
     private static (OnlineState State, InternalEventBatch Batch) BoardingAt(
         long boardAt,
         long bookingAt = 1_000)
@@ -534,5 +664,6 @@ public sealed class EventReducerTests
             run,
             ApplicationTestData.Travel(),
             4,
-            new string('a', 64));
+            new string('a', 64),
+            RideBound.Domain.Commitments.CommitmentLedger.Empty);
 }

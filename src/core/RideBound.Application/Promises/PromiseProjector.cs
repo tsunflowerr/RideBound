@@ -89,7 +89,10 @@ public sealed class PromiseProjector
         else if (request.Lifecycle == RequestLifecycle.Onboard
             && request.ActualPickupTime is not null)
         {
-            // If confirmation and boarding share a batch, recover the actual pickup from the executed prefix.
+            // Booking confirmation and boarding can legitimately be reduced in
+            // the same simulator batch. There is then no prior publication yet,
+            // so recover the just-realized pickup from the executed frozen
+            // prefix and bind its actual service time.
             var realizedPickup = route.FrozenPrefix
                 .Take(route.ExecutedStopCount)
                 .LastOrDefault(

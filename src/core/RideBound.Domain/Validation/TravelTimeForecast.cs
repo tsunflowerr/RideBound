@@ -2,11 +2,21 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Domain.Validation;
 
-/// <summary>Planning-only legF forecast using factors relative to the evaluation bin.</summary>
-/// <remarks>Holds the final factor past the profile. Arrival rounds to milliseconds, with ties up.</remarks>
+/// <summary>
+/// Time-of-day forecast of travel times, used only where the dispatcher projects a plan
+/// (the closed-loop forecast of the comparison emulator, legF in src/fastsim/engines/engine_wf15_clint.js).
+/// A leg that takes w ms under the current snapshot is integrated over fixed bins: weight 1
+/// in the bin of the evaluation time b0, weight profile[b] / profile[b0] in any other bin
+/// (the profile is held after its last value). The arrival is rounded to whole milliseconds,
+/// ties up (the integer convention of the adapter-mode emulator).
+/// The arithmetic is the emulator's, in IEEE double, step for step. Physical motion is not
+/// affected: the simulator moves vehicles on its own travel times.
+/// </summary>
 public sealed class TravelTimeForecast
 {
-    // One step per crossed bin. At the minimum bin width, the step cap covers about 69 days.
+    // A step crosses one bin, so a leg converges when its forecast duration (the leg scaled by the
+    // profile weights) spans fewer than MaximumBinSteps bins: with bins of at least a minute, about
+    // 69 days of forecast time. The recorded runs use 15-minute bins and weights near 1.
     public const long MinimumBinMilliseconds = 60_000;
     private const int MaximumBinSteps = 100_000;
     private readonly double[] _profile;
@@ -31,11 +41,10 @@ public sealed class TravelTimeForecast
         }
 
         _profile = profile.ToArray();
-        Profile = Array.AsReadOnly(_profile);
         BinMilliseconds = binMilliseconds;
     }
 
-    public IReadOnlyList<double> Profile { get; }
+    public IReadOnlyList<double> Profile => _profile;
 
     public long BinMilliseconds { get; }
 

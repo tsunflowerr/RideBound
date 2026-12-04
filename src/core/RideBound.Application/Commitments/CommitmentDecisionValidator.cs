@@ -50,7 +50,6 @@ public sealed record CommitmentValidationContext(
     ICommitmentPolicyProvider Policies,
     string PublicationScope,
     long SourceEventSequence,
-    string RevisionReasonCode = "ONLINE_REPLAN",
     VehicleId? ScopedVehicleId = null);
 
 public enum CommitmentValidationStage
@@ -119,20 +118,14 @@ public sealed class CommitmentDecisionValidator
     private readonly CommitmentLockEvaluator _lockEvaluator;
     private readonly CommitmentBudgetEvaluator _budgetEvaluator;
 
-    public CommitmentDecisionValidator(
-        PhysicalPlanValidator? physicalValidator = null,
-        RouteScheduleProjector? scheduleProjector = null,
-        PromiseProjector? promiseProjector = null,
-        PromiseDeltaCalculator? deltaCalculator = null,
-        CommitmentLockEvaluator? lockEvaluator = null,
-        CommitmentBudgetEvaluator? budgetEvaluator = null)
+    public CommitmentDecisionValidator()
     {
-        _physicalValidator = physicalValidator ?? new PhysicalPlanValidator();
-        _scheduleProjector = scheduleProjector ?? new RouteScheduleProjector();
-        _promiseProjector = promiseProjector ?? new PromiseProjector();
-        _deltaCalculator = deltaCalculator ?? new PromiseDeltaCalculator();
-        _lockEvaluator = lockEvaluator ?? new CommitmentLockEvaluator();
-        _budgetEvaluator = budgetEvaluator ?? new CommitmentBudgetEvaluator();
+        _physicalValidator = new PhysicalPlanValidator();
+        _scheduleProjector = new RouteScheduleProjector();
+        _promiseProjector = new PromiseProjector();
+        _deltaCalculator = new PromiseDeltaCalculator();
+        _lockEvaluator = new CommitmentLockEvaluator();
+        _budgetEvaluator = new CommitmentBudgetEvaluator();
     }
 
     public CommitmentDecisionValidationResult Validate(
@@ -235,6 +228,10 @@ public sealed class CommitmentDecisionValidator
             publications.AsReadOnly());
     }
 
+    /// <summary>
+    /// A rider without a ledger history: no promise while the booking is a provisional offer,
+    /// then promise version 1 when the booking is confirmed. Returns null when the rider passes.
+    /// </summary>
     private static CommitmentDecisionValidationResult? OpenInitialPromise(
         CommitmentValidationContext context,
         RideRequest request,
@@ -244,11 +241,13 @@ public sealed class CommitmentDecisionValidator
     {
         if (request.Lifecycle == RequestLifecycle.Accepted)
         {
-            // A provisional offer is physically validated before it gets a rider promise.
+            // The assignment is still a provisional booking offer. It is
+            // physically validated but deliberately has no rider promise.
             return null;
         }
 
-        // Confirmation opens the first promise even if the rider also boards in this batch.
+        // The first promise opens when the booking is confirmed: the rider was
+        // accepted before this batch and is now waiting or onboard.
         var opensAtBooking = request.Lifecycle is RequestLifecycle.WaitingPickup
                 or RequestLifecycle.Onboard
             && context.BeforeEventState.Run.Requests.TryGetValue(
@@ -294,6 +293,11 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
+    /// <summary>
+    /// A rider with an open promise: the candidate must keep the phase locks, the deadline and
+    /// the budget, and a changed promise is appended to the ledger as a revision. Returns null
+    /// when the rider passes.
+    /// </summary>
     private CommitmentDecisionValidationResult? CheckRevision(
         CommitmentValidationContext context,
         RideRequest request,
@@ -351,7 +355,9 @@ public sealed class CommitmentDecisionValidator
             return ProjectionFailure(exogenousProjection.Failure!, request);
         }
 
-        // Deadline and slack-based policies need the first ledger entry as an anchor.
+        // Only a deadline or a slack-proportional budget reads the initial promise, so
+        // without one this path is unchanged. The ledger can only be opened by an initial
+        // promise, so a different first entry is a broken invariant, not a rejectable candidate.
         PromiseProjection? anchor = null;
 
         if (policy.ReadsInitialPromise)
@@ -367,11 +373,13 @@ public sealed class CommitmentDecisionValidator
             anchor = initialEntry.PublishedPromise.Projection;
         }
 
-        // The first-promise Shadow class scales the slack-based budget or deadline (ADR-089).
+        // Under Shadow Control the rider's class, frozen at its first promise,
+        // scales its slack-proportional budget or deadline.
         var shadowAllocation = policy.DropEtaShadowAllocation
             ? ledger.ShadowAllocationOf(request.Id)
             : null;
 
+        // Per-rider drop_eta_total_ms limit of a slack-proportional budget; null otherwise.
         var dropEtaTotalLimit = policy.DropEtaTotalLimitFor(
             anchor,
             request.MaxRideTime,
@@ -464,7 +472,7 @@ public sealed class CommitmentDecisionValidator
                 deltas,
                 context.CandidateState.Run.AppliedEpoch,
                 context.CandidateState.Run.SimulationTime,
-                context.RevisionReasonCode,
+                "ONLINE_REPLAN",
                 context.SourceEventSequence);
 
             if (!revised.IsSuccess)
@@ -482,6 +490,10 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
+    /// <param name="relocation">
+    /// The decision's one waiting-rider relocation when the boundary holds and the rider's
+    /// policy allows it; null when the decision moves nobody.
+    /// </param>
     private static CommitmentValidationWitness? ValidateStateBoundary(
         CommitmentValidationContext context,
         out WaitingRiderRelocation? relocation)
@@ -549,6 +561,9 @@ public sealed class CommitmentDecisionValidator
         return null;
     }
 
+    /// <summary>
+    /// A relocation is part of the boundary only when the rider's policy enables it.
+    /// </summary>
     private static bool IsPermittedRelocation(
         CommitmentValidationContext context,
         WaitingRiderRelocation relocation) =>
@@ -556,7 +571,10 @@ public sealed class CommitmentDecisionValidator
         && context.Policies.TryGetPolicy(request.CommitmentPolicyId, out var policy)
         && policy.WaitingRiderRelocation;
 
-    /// <param name="relocation">Returns the sole allowed change to an existing request: a waiting rider moves vehicle.</param>
+    /// <param name="relocation">
+    /// Set to the one non-pending request whose only change is a waiting rider's vehicle; a
+    /// second such change, or any other change, breaks the boundary.
+    /// </param>
     private static bool RequestsMatchDecisionBoundary(
         RideBoundRun reduced,
         RideBoundRun candidate,
@@ -578,6 +596,8 @@ public sealed class CommitmentDecisionValidator
 
             var current = pair.Value;
 
+            // A pending request keeps its definition; it may stay pending, be accepted on a
+            // vehicle or be rejected.
             if (current.Lifecycle == RequestLifecycle.Pending)
             {
                 if (!HasSameRequestDefinition(current, proposed)
@@ -599,6 +619,7 @@ public sealed class CommitmentDecisionValidator
                 continue;
             }
 
+            // Other requests stay unchanged, except one waiting rider moved to another vehicle.
             if (current == proposed)
             {
                 continue;
@@ -666,6 +687,7 @@ public sealed class CommitmentDecisionValidator
                 .Concat(newlyAssigned)
                 .ToHashSet();
 
+            // A relocated waiting rider leaves the donor's accepted set and joins the receiver's.
             if (relocation is not null && relocation.DonorVehicleId == current.Id)
             {
                 expectedAccepted.Remove(relocation.RequestId);

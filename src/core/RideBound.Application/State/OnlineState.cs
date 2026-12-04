@@ -18,21 +18,6 @@ public sealed record OnlineState(
         RideBoundRun run,
         TravelTimeSnapshot? travelTimes,
         long nextEventSequence,
-        string expectedInitialTravelTimeSnapshotHash)
-        : this(
-            run,
-            travelTimes,
-            nextEventSequence,
-            expectedInitialTravelTimeSnapshotHash,
-            CommitmentLedger.Empty,
-            OperationalIncidentLedger.Empty)
-    {
-    }
-
-    public OnlineState(
-        RideBoundRun run,
-        TravelTimeSnapshot? travelTimes,
-        long nextEventSequence,
         string expectedInitialTravelTimeSnapshotHash,
         CommitmentLedger commitments)
         : this(

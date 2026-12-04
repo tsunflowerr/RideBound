@@ -50,7 +50,8 @@ public sealed class CommitmentBudgetEvaluator
         ArgumentNullException.ThrowIfNull(delta);
         ArgumentNullException.ThrowIfNull(policy);
 
-        // Policy validation prevents fixed and slack-based limits on the same dimension.
+        // A per-rider limit exists only for a slack-proportional budget, and that policy has no
+        // fixed limit on the dimension, so the two can never both apply.
         if ((dropEtaTotalLimit is not null) != (policy.DropEtaBudgetSlackPermille is not null))
         {
             throw new ArgumentException(

@@ -7,15 +7,21 @@ using RideBound.Domain.Common;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
 using RideBound.Domain.Runs;
+using RideBound.Domain.Validation;
 using RideBound.Domain.Vehicles;
 
 namespace RideBound.Application.Tests.Commitments;
 
+/// <summary>
+/// Shared commitment-validator fixture. One accepted request whose drop stop is
+/// pushed ten milliseconds later by the candidate, so the drop-ETA dimension is
+/// the only one that can consume budget.
+/// </summary>
 internal static class CommitmentValidatorFixtures
 {
-    internal static Fixture WithHardLimit(long? hardLimit, RideRequest? initialRequest = null)
+    internal static Fixture WithHardLimit(long? hardLimit)
     {
-        var request = initialRequest ?? ApplicationTestData.Request();
+        var request = ApplicationTestData.Request();
         var route = RoutePlan.Create(
             new PlanVersion(0),
             0,

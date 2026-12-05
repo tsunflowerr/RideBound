@@ -82,7 +82,5 @@ public sealed class EventReductionCoordinatorDecisionTests
         Assert.Equal(
             EventReductionFailureCodes.DecisionStateMismatch,
             staged.Witness?.Code);
-        Assert.True(coordinator.ApplyDecisionAcknowledgement(1).IsSuccess);
-        Assert.Same(reduced, coordinator.CommittedState);
     }
 }

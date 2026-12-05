@@ -1,10 +1,15 @@
 namespace RideBound.Algorithms.Shareability;
 
-/// <summary>Free-flow distance matrix, CSR edges and zones for the Elmi et al. shareability score.</summary>
+/// <summary>
+/// Free-flow network of the time-integrated shareability score of Elmi, Moylan, Alonso-Mora
+/// and Fielbaum (2026), as the comparison emulator defines it
+/// (src/datagen/network.js): all-pairs free-flow seconds D (row-major from -> to, closed integer APSP),
+/// its transpose, the directed edge list in CSR form for shortest-path reconstruction, and
+/// the zone of every node. Pure data: no map provider, no file format.
+/// </summary>
 public sealed class ShareabilityNetwork
 {
     private const int PathCacheCapacity = 50_000;
-    private readonly Lock pathLock = new();
     private readonly Dictionary<long, int[]> paths = new();
 
     private ShareabilityNetwork(
@@ -26,13 +31,14 @@ public sealed class ShareabilityNetwork
         CsrTo = csrTo;
         CsrWeight = csrWeight;
         ZoneIndex = zoneIndex;
-        ZoneSizes = Array.AsReadOnly(zoneSize);
+        ZoneSizes = zoneSize;
     }
 
     public int NodeCount { get; }
 
     public int ZoneCount { get; }
 
+    /// <summary>Nodes per zone (|N_z|), indexed by zone index.</summary>
     public IReadOnlyList<int> ZoneSizes { get; }
 
     internal ushort[] D { get; }
@@ -47,11 +53,16 @@ public sealed class ShareabilityNetwork
 
     internal int[] ZoneIndex { get; }
 
+    /// <summary>Zone index of a network node.</summary>
     public int ZoneOf(int node) => ZoneIndex[node];
 
-    /// <param name="distances">Row-major N-by-N matrix in free-flow seconds.</param>
-    /// <param name="csrStart">N+1 offsets into the outgoing edge and weight arrays.</param>
-    /// <param name="csrWeight">Positive edge weights in seconds.</param>
+    /// <param name="nodeCount">Number of nodes N.</param>
+    /// <param name="distances">N*N free-flow seconds, row-major from -> to.</param>
+    /// <param name="csrStart">N+1 offsets of each node's out-edges.</param>
+    /// <param name="csrTo">Edge heads in CSR order.</param>
+    /// <param name="csrWeight">Positive integer edge weights (seconds) in CSR order.</param>
+    /// <param name="zoneIndex">Zone index 0..zoneCount-1 of every node.</param>
+    /// <param name="zoneCount">Number of zones; every zone must hold at least one node.</param>
     public static ShareabilityNetwork Create(
         int nodeCount,
         ushort[] distances,
@@ -139,17 +150,19 @@ public sealed class ShareabilityNetwork
             zoneSize);
     }
 
-    /// <summary>Reconstructs a shortest path, breaking ties by node index as in sscore.js.</summary>
+    /// <summary>
+    /// One shortest free-flow path a -> b: a greedy step to the out-neighbour u with
+    /// w(cur, u) + D[u][b] == D[cur][b], the smallest u on ties (sscore.js pathOf).
+    /// Exact for integer weights and the closed integer APSP. The edge sum is checked
+    /// against D. Cached; the cache never changes a result.
+    /// </summary>
     internal int[] PathOf(int a, int b)
     {
         var n = NodeCount;
         var key = (long)a * n + b;
-        lock (pathLock)
+        if (paths.TryGetValue(key, out var hit))
         {
-            if (paths.TryGetValue(key, out var hit))
-            {
-                return hit;
-            }
+            return hit;
         }
 
         var output = new List<int> { a };
@@ -192,15 +205,12 @@ public sealed class ShareabilityNetwork
         }
 
         var path = output.ToArray();
-        lock (pathLock)
+        if (paths.Count >= PathCacheCapacity)
         {
-            if (paths.Count >= PathCacheCapacity)
-            {
-                paths.Clear();
-            }
-
-            paths[key] = path;
-            return path;
+            paths.Clear();
         }
+
+        paths[key] = path;
+        return path;
     }
 }

@@ -1,13 +1,17 @@
 namespace RideBound.Algorithms.Shareability;
 
-/// <param name="ProjectedTime">Projected service time in milliseconds.</param>
-/// <param name="Headroom">Stop headroom in milliseconds, C_v(s_i) in Eqs. 3–4.</param>
+/// <summary>One stop of the vehicle route at the rider's first promise.</summary>
+/// <param name="Node">Local (cell) node.</param>
+/// <param name="IsPickup">Pickup (true) or drop (false).</param>
+/// <param name="ProjectedTime">Projected service time T (ms).</param>
+/// <param name="Headroom">Headroom h of the stop (ms), C_v(s_i) of Eq. 3-4.</param>
+/// <param name="Party">Riders boarding or alighting.</param>
 public sealed record ShareabilityStop(int Node, bool IsPickup, double ProjectedTime, double Headroom, int Party);
 
 /// <summary>The arc the vehicle is driving: its start node (local) and progress in permille (1..999).</summary>
 public sealed record ShareabilityArc(int From, int Permille);
 
-/// <param name="PickupIndex">Use -1 if the rider boarded in the same event batch.</param>
+/// <summary>Context of one score: the vehicle and its route when the target rider is first promised.</summary>
 public sealed record ShareabilityContext(
     double EvaluationTime,
     int Bin,
@@ -21,7 +25,11 @@ public sealed record ShareabilityContext(
     int DropIndex,
     double Dwell);
 
-/// <summary>Pickup window and stride are in milliseconds. Zero stride skips intermediate instants.</summary>
+/// <summary>
+/// Cell parameters: full-network scale kappa * f_b (ms per free-flow second / 1000), the cell's
+/// local -> network node map, the pickup window Omega_p (ms), the instant stride (ms, 0 = none),
+/// the zone demand rates, and causal or oracle use of them.
+/// </summary>
 public sealed record ShareabilityCell(
     double Kappa,
     IReadOnlyList<double> Factors,
@@ -31,6 +39,7 @@ public sealed record ShareabilityCell(
     ZoneDemandRates Rates,
     bool Oracle);
 
+/// <summary>Score S = waiting part S^w + driving part S^d, with the instant counts.</summary>
 public sealed record ShareabilityScore(
     double Score,
     double Waiting,
@@ -42,10 +51,25 @@ public sealed record ShareabilityScore(
     int ArcInstants);
 
 /// <summary>
-/// Implements Elmi et al. (2026), Eqs. 3–4, 9 and 11, in sscore.js order. Pickup uses the next two sections.
+/// Time-integrated shareability score of a rider at its first promise (Elmi, Moylan,
+/// Alonso-Mora and Fielbaum 2026, Eq. 3-4, 9, 11), ported from the comparison emulator's
+/// production scorer (sscore.js makeScorer) operation for operation, so that the
+/// IEEE double results are identical:
+/// <list type="bullet">
+/// <item>main nodes: vehicle start + route stops, consecutive coincident stops merged;</item>
+/// <item>section k = main node k-1 -> k; section 0 = rest of the arc being driven;</item>
+/// <item>headroom H[k] = minimum stop headroom from the first stop of main node k on;</item>
+/// <item>drop shadow: union of the remaining section ellipses; pickup shadow: the next two
+/// sections, reachable within Omega_p;</item>
+/// <item>instant value S(t) = sum_z lambdaO_z |N_PU in z| / |N_z| + sum_z lambdaD_z |N_DO in z| / |N_z|,
+/// integrated over main and intermediate node instants; instants up to the pickup main node
+/// count as waiting.</item>
+/// </list>
+/// Pure and passive: reads the context, never changes a decision.
 /// </summary>
 public sealed class ShareabilityScorer
 {
+    /// <summary>The emulator's rate interval (sscore.js IV_MS); scoring uses the rates' own interval.</summary>
     public const double IntervalMilliseconds = ZoneDemandRates.DefaultIntervalMilliseconds;
 
     private readonly ShareabilityNetwork network;
@@ -62,12 +86,6 @@ public sealed class ShareabilityScorer
         if (cell.Factors.Count == 0)
         {
             throw new ArgumentException("A cell needs at least one bin factor.", nameof(cell));
-        }
-
-        if (cell.Factors.Any(factor => cell.Kappa * factor * 1000 is var scale
-            && (!double.IsFinite(scale) || scale <= 0)))
-        {
-            throw new ArgumentException("Bin scales must be finite and positive.", nameof(cell));
         }
 
         foreach (var node in cell.GlobalOf)
@@ -122,32 +140,29 @@ public sealed class ShareabilityScorer
             return -1;
         }
 
-        var estimate = Math.Min(Math.Floor((omega - remaining) / g), ushort.MaxValue);
-        if (remaining + g * estimate <= omega
-            && (estimate == ushort.MaxValue || remaining + g * (estimate + 1) > omega))
+        var d = Math.Floor((omega - remaining) / g);
+        if (d > 1e7)
         {
-            return estimate;
+            return double.PositiveInfinity;
         }
 
-        // A small scale can leave many successive sums rounded to the same time.
-        var low = 0;
-        var high = (int)ushort.MaxValue;
-        while (low < high)
+        while (remaining + g * (d + 1) <= omega)
         {
-            var candidate = low + (high - low + 1) / 2;
-            if (remaining + g * candidate <= omega)
-            {
-                low = candidate;
-            }
-            else
-            {
-                high = candidate - 1;
-            }
+            d++;
         }
 
-        return low;
+        while (d >= 0 && remaining + g * d > omega)
+        {
+            d--;
+        }
+
+        return d;
     }
 
+    /// <summary>
+    /// Scores the target rider of the context in four steps: main nodes, section shadows, the instants on the rest
+    /// of the current arc, then the instants of every section up to the target's drop.
+    /// </summary>
     public ShareabilityScore Score(ShareabilityContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -159,7 +174,7 @@ public sealed class ShareabilityScorer
             throw new ArgumentException("Negative bin.", nameof(context));
         }
 
-        if (context.PickupIndex < -1 || context.PickupIndex >= m || (uint)context.DropIndex >= (uint)m)
+        if ((uint)context.PickupIndex >= (uint)m || (uint)context.DropIndex >= (uint)m)
         {
             throw new ArgumentException("Target stops are not on the route.", nameof(context));
         }
@@ -190,6 +205,10 @@ public sealed class ShareabilityScorer
             arcInstants);
     }
 
+    /// <summary>
+    /// Main nodes of a route: Node, Arrival, Departure and FirstStop (-1 for the vehicle start) per main node, and
+    /// the main nodes PickupMain (kP) and DropMain (kK) of the target's pickup and drop.
+    /// </summary>
     private sealed record MainNodes(
         List<int> Node,
         List<double> Arrival,
@@ -198,6 +217,7 @@ public sealed class ShareabilityScorer
         int PickupMain,
         int DropMain);
 
+    // main nodes: the vehicle start, then the route stops, consecutive stops at one node merged
     private static MainNodes FindMainNodes(ShareabilityContext context, IReadOnlyList<int> globalOf)
     {
         var stops = context.Stops;
@@ -232,9 +252,9 @@ public sealed class ShareabilityScorer
             mainOf[q] = mainNode.Count - 1;
         }
 
-        var kP = context.PickupIndex == -1 ? -1 : mainOf[context.PickupIndex];
+        var kP = mainOf[context.PickupIndex];
         var kK = mainOf[context.DropIndex];
-        if (kP > kK)
+        if (!(kK >= 1) || kP > kK)
         {
             throw new InvalidOperationException($"Bad target main nodes kP {kP} kK {kK}.");
         }
@@ -242,6 +262,7 @@ public sealed class ShareabilityScorer
         return new MainNodes(mainNode, arrival, departure, firstStop, kP, kK);
     }
 
+    // the vehicle leaves its start at or after the evaluation time, and main-node times never decrease
     private static void CheckTimes(MainNodes main, double evaluationTime)
     {
         var (_, arrival, departure, _, _, kK) = main;
@@ -259,7 +280,11 @@ public sealed class ShareabilityScorer
         }
     }
 
-    /// <summary>Section zero is the untraveled part of the current arc.</summary>
+    /// <summary>
+    /// The sections of one route up to the target's drop main node kK (section k = main node k-1 -> k, section 0 =
+    /// rest of the arc being driven) with their headroom, load and ellipse, and from them the instant value S(t)
+    /// of the vehicle at a main node or at an intermediate node.
+    /// </summary>
     private sealed class RouteShadow
     {
         private readonly int n;
@@ -311,6 +336,7 @@ public sealed class ShareabilityScorer
             dPickup = DMaxMul(g, omega);
             dMaxSection = new double[kK + 2];
 
+            // full-section ellipses R_k (mask + node list)
             masks = new byte[kK + 2][];
             lists = new int[kK + 2][];
             lists[kK + 1] = [];
@@ -321,6 +347,7 @@ public sealed class ShareabilityScorer
                 (masks[k], lists[k]) = Ellipse(mainNode[k - 1], mainNode[k], dMaxSection[k], scratch);
             }
 
+            // section 0: ellipse of the whole arc a0 -> M[0] when the vehicle is mid-arc
             var arc = context.Arc;
             if (arc is not null)
             {
@@ -342,6 +369,7 @@ public sealed class ShareabilityScorer
             maxSection = LargestSections();
             unionCount = SuffixUnionCounts();
 
+            // The rate interval is the one the rates were binned with (the emulator's 600 s).
             rates = cell.Rates;
             interval = rates.IntervalMilliseconds;
             oracle = cell.Oracle;
@@ -397,7 +425,8 @@ public sealed class ShareabilityScorer
             return ZoneSum(w.Origin, pickupCount) + ZoneSum(w.Destination, dropCount);
         }
 
-        // At a node within section k, use its remaining segment and section k+1, including for k=0.
+        // vehicle at intermediate node x of section k: sigma1 = (x -> M[k]) with H[k], sigma2 = section k+1
+        // (k = 0: x on the rest of the current arc, sigma1 = (x -> M[0]) with H[0], sigma2 = section 1)
         public double AtIntermediate(int k, int x, double t)
         {
             var w = WeightsAt(t);
@@ -475,6 +504,7 @@ public sealed class ShareabilityScorer
             return headroom;
         }
 
+        // section loads: load on section k after serving every stop before main node k
         private static int[] SectionLoads(
             IReadOnlyList<ShareabilityStop> stops, int initialLoad, List<int> firstStop, int kK)
         {
@@ -514,6 +544,7 @@ public sealed class ShareabilityScorer
             return (mask, scratch[..count]);
         }
 
+        // largest[node] = largest section containing node
         private int[] LargestSections()
         {
             var largest = new int[n];
@@ -571,7 +602,10 @@ public sealed class ShareabilityScorer
         }
     }
 
-    /// <summary>Accumulates score times elapsed seconds. Waiting includes the pickup main node.</summary>
+    /// <summary>
+    /// Running integral of S(t) over the instants: each instant adds S(t) * (t - previous instant) / 1000 to the
+    /// waiting part (up to the target's pickup main node) or to the driving part.
+    /// </summary>
     private sealed class Integral
     {
         public Integral(double evaluationTime)
@@ -608,9 +642,10 @@ public sealed class ShareabilityScorer
         }
     }
 
+    // instants at the nodes of the current arc still ahead of the vehicle (section 0); returns their number
     private int IntegrateArc(ShareabilityContext context, MainNodes main, RouteShadow shadow, Integral integral)
     {
-        var (mainNode, arrival, _, _, kP, _) = main;
+        var (mainNode, arrival, _, _, _, _) = main;
         var arc = context.Arc!;
         var n = network.NodeCount;
         var d = network.D;
@@ -644,7 +679,7 @@ public sealed class ShareabilityScorer
                 continue;
             }
 
-            integral.Add(shadow.AtIntermediate(0, path[j], t), t, 0 <= kP);
+            integral.Add(shadow.AtIntermediate(0, path[j], t), t, true);
             kept = t;
             arcInstants++;
         }
@@ -652,6 +687,8 @@ public sealed class ShareabilityScorer
         return arcInstants;
     }
 
+    // instants at main node M[0], then at the intermediate nodes and the end main node of sections 1..kK;
+    // instants up to the pickup main node kP count as waiting
     private void IntegrateSections(MainNodes main, RouteShadow shadow, Integral integral)
     {
         var (mainNode, arrival, departure, _, kP, kK) = main;

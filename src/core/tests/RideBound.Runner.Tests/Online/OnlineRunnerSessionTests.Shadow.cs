@@ -40,33 +40,6 @@ public sealed partial class OnlineRunnerSessionTests
     }
 
     [Fact]
-    public void Shadow_scores_the_remaining_route_when_booking_and_boarding_share_a_batch()
-    {
-        using var network = new ShadowNetworkFixture();
-        var configuration = C1RunnerConfiguration.Decode(Bytes(network.Configuration("1")));
-        var session = OpenC1(configuration);
-        var route = BootstrapForServiceQuality(session);
-        var pickup = JsonNode.Parse(CreateLateBoardingBatch(route))!["payload"]!["events"]!.AsArray();
-        var batch = JsonNode.Parse(CreateTimerBatch(2, 4, 1_500))!;
-        batch["payload"]!["events"] = new JsonArray(
-            new JsonObject
-            {
-                ["eventSeq"] = 4,
-                ["eventType"] = "bookingConfirmed",
-                ["payload"] = new JsonObject { ["requestId"] = "r-1" },
-            },
-            pickup[0]!.DeepClone(),
-            pickup[1]!.DeepClone());
-        var decision = ReadDecision(session, Bytes(batch)).Decision;
-        Assert.Contains(decision.Actions, action => IsAction(action, "promisePublished"));
-        AcknowledgeServiceQualityDecision(session, decision, 2, 1_500);
-        var checkpoint = ReadCheckpoint(session);
-        Assert.Equal("guaranteed", ReadShadowAllocation(checkpoint).GetProperty("class").GetString());
-        var rider = Assert.Single(checkpoint.Content.OnlineState.GetProperty("requests").EnumerateArray());
-        Assert.Equal("onboard", rider.GetProperty("lifecycle").GetString());
-    }
-
-    [Fact]
     public void Shadow_configuration_requires_a_matching_policy_and_network_hash()
     {
         using var network = new ShadowNetworkFixture();

@@ -1,11 +1,15 @@
+using System.Collections.Frozen;
 using RideBound.Algorithms.Candidates;
 using RideBound.Application.Commitments;
 using RideBound.Domain.Commitments;
 
 namespace RideBound.Algorithms.Commitments;
 
+public sealed record HardVectorCandidateAssessment(string CandidateId);
+
 public sealed record HardVectorCandidateAssessmentBatch(
-    IReadOnlyList<VehicleCandidateSet> FeasibleCandidateSets);
+    IReadOnlyList<VehicleCandidateSet> FeasibleCandidateSets,
+    IReadOnlyDictionary<string, HardVectorCandidateAssessment> Assessments);
 
 public sealed record HardVectorCandidateAssessmentResult
 {
@@ -30,9 +34,19 @@ public sealed record HardVectorCandidateAssessmentResult
         CommitmentAssessmentWitness witness) => new(null, witness);
 }
 
+/// <summary>
+/// Performs the C1 hard gate with the commitment validator.
+/// Raw candidates are never added or mutated; only validator-invalid candidates
+/// are removed.
+/// </summary>
 public sealed class HardVectorCandidateAssessor
 {
-    private readonly CommitmentDecisionValidator _validator = new();
+    private readonly CommitmentDecisionValidator _validator;
+
+    public HardVectorCandidateAssessor()
+    {
+        _validator = new CommitmentDecisionValidator();
+    }
 
     public HardVectorCandidateAssessmentResult AssessAndFilter(
         CommitmentMechanismContext context,
@@ -41,25 +55,8 @@ public sealed class HardVectorCandidateAssessor
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(rawCandidateSets);
 
-        var candidateIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var set in rawCandidateSets)
-        {
-            foreach (var candidate in set.Candidates)
-            {
-                if (candidate.VehicleId != set.VehicleId
-                    || !candidateIds.Add(candidate.CandidateId)
-                    || (candidate.RelocatedRequestId is null) != (candidate.RelocationRole is null)
-                    || candidate.RelocationRole is { } role && (!Enum.IsDefined(role) || candidate.IsNoOp))
-                {
-                    return HardVectorCandidateAssessmentResult.Failure(
-                        new CommitmentAssessmentWitness(
-                            "INVALID_CANDIDATE_SET",
-                            "C1 requires unique candidate IDs, matching vehicles, and consistent relocation metadata."));
-                }
-            }
-        }
-
         var outputSets = new List<VehicleCandidateSet>(rawCandidateSets.Count);
+        var assessments = new List<HardVectorCandidateAssessment>();
 
         foreach (var set in rawCandidateSets.OrderBy(
                      value => value.VehicleId.Value,
@@ -69,6 +66,8 @@ public sealed class HardVectorCandidateAssessor
             var pruned = set.PrunedCandidates.ToList();
             var hardPruned = new List<CandidatePruneWitness>();
 
+            // G2 candidates are half of a move; they are assessed as pairs after this loop.
+            // Without G2 this is every candidate.
             foreach (var candidate in set.Candidates
                          .Where(value => value.RelocationRole is null)
                          .OrderBy(
@@ -118,9 +117,12 @@ public sealed class HardVectorCandidateAssessor
                 }
 
                 retained.Add(candidate);
+                assessments.Add(new HardVectorCandidateAssessment(candidate.CandidateId));
             }
 
-            // Prefer the safety no-op rejection when a vehicle loses its fallback.
+            // The safety no-op is the one candidate whose rejection says why a vehicle
+            // lost its fallback. Identify it only when the set is well formed (exactly
+            // one no-op); otherwise the selection model reports the malformed set.
             var noOps = set.Candidates.Where(value => value.IsNoOp).ToArray();
             var noOpPrune = noOps.Length == 1
                 ? hardPruned.FirstOrDefault(
@@ -129,6 +131,9 @@ public sealed class HardVectorCandidateAssessor
 
             if (retained.Count == 0)
             {
+                // Report the no-op's own rejection when there is one, so the cause of
+                // an empty set is attributable; the ordinal first candidate is usually
+                // not the no-op, because candidate ids are content hashes.
                 var first = noOpPrune ?? hardPruned
                     .OrderBy(value => value.CandidateId, StringComparer.Ordinal)
                     .FirstOrDefault();
@@ -147,6 +152,14 @@ public sealed class HardVectorCandidateAssessor
 
             if (noOpPrune is not null)
             {
+                // A rule removed the safety no-op but kept another candidate. The
+                // caller's selection model needs exactly one no-op per vehicle, so
+                // without this check the state would fail later as a generic model-mapping failure.
+                // Failing here with the no-op's own rejection changes no successful
+                // run of such a caller. The cited rejection may come from any stage.
+                // No kept rule is known to reach this: the locks and the deadline compare the
+                // candidate with the exogenous projection, which the no-op equals, and the no-op
+                // spends no budget. So no test reaches this branch; it stays as a guard.
                 return HardVectorCandidateAssessmentResult.Failure(
                     new CommitmentAssessmentWitness(
                         CommitmentFailureCodes.SafetyNoOpRejected,
@@ -168,18 +181,34 @@ public sealed class HardVectorCandidateAssessor
         {
             var relocated = AssessRelocations(context, rawCandidateSets);
             MergeRelocations(outputSets, relocated);
+            assessments.AddRange(relocated.Assessments);
         }
 
         return HardVectorCandidateAssessmentResult.Success(
-            new HardVectorCandidateAssessmentBatch(outputSets.AsReadOnly()));
+            new HardVectorCandidateAssessmentBatch(
+                outputSets.AsReadOnly(),
+                assessments.ToFrozenDictionary(
+                    value => value.CandidateId,
+                    StringComparer.Ordinal)));
     }
 
     public const string RelocationDonorOnlyRejected = "RELOCATION_DONOR_ONLY_REJECTED";
     public const string RelocationNoReceiver = "RELOCATION_NO_RECEIVER";
     public const string RelocationMalformed = "RELOCATION_MALFORMED";
 
-    // Check the donor-only route, then each receiver with that donor.
-    // Validate other donors with the first surviving receiver.
+    /// <summary>
+    /// G2 pair assessment (DESIGN 3.3), per moved rider w in ordinal order. The validator is
+    /// scoped to one vehicle, so a candidate is checked in a pair state with a canonical partner,
+    /// and the result does not depend on which partner (only the scoped vehicle's riders and
+    /// route are checked):
+    /// <list type="number">
+    /// <item>the donor-only route D0, paired with the first receiver, must pass, otherwise every
+    /// candidate of w is dropped (the emulator's admissible-donor rule);</item>
+    /// <item>each receiver is checked paired with D0;</item>
+    /// <item>with no surviving receiver every donor is dropped; otherwise each donor is checked
+    /// paired with the first surviving receiver.</item>
+    /// </list>
+    /// </summary>
     private RelocationAssessment AssessRelocations(
         CommitmentMechanismContext context,
         IReadOnlyList<VehicleCandidateSet> rawCandidateSets)
@@ -218,11 +247,11 @@ public sealed class HardVectorCandidateAssessor
             }
 
             var d0 = donorOnly[0];
-            var donorPrune = ValidatePair(context, d0, d0, receivers[0]);
+            var d0Assessment = AssessPair(context, d0, d0, receivers[0]);
 
-            if (donorPrune is not null)
+            if (d0Assessment.Prune is not null)
             {
-                result.Pruned.Add(donorPrune);
+                result.Pruned.Add(d0Assessment.Prune);
                 result.PruneAll(
                     donors.Where(value => value.CandidateId != d0.CandidateId).Concat(receivers),
                     RelocationDonorOnlyRejected,
@@ -234,16 +263,17 @@ public sealed class HardVectorCandidateAssessor
 
             foreach (var receiver in receivers)
             {
-                var prune = ValidatePair(context, receiver, d0, receiver);
+                var assessed = AssessPair(context, receiver, d0, receiver);
 
-                if (prune is not null)
+                if (assessed.Prune is not null)
                 {
-                    result.Pruned.Add(prune);
+                    result.Pruned.Add(assessed.Prune);
                     continue;
                 }
 
                 survivingReceivers.Add(receiver);
                 result.Retained.Add(receiver);
+                result.Assessments.Add(assessed.Assessment!);
             }
 
             if (survivingReceivers.Count == 0)
@@ -253,25 +283,31 @@ public sealed class HardVectorCandidateAssessor
             }
 
             result.Retained.Add(d0);
+            result.Assessments.Add(d0Assessment.Assessment!);
 
             foreach (var donor in donors.Where(value => value.CandidateId != d0.CandidateId))
             {
-                var prune = ValidatePair(context, donor, donor, survivingReceivers[0]);
+                var assessed = AssessPair(context, donor, donor, survivingReceivers[0]);
 
-                if (prune is not null)
+                if (assessed.Prune is not null)
                 {
-                    result.Pruned.Add(prune);
+                    result.Pruned.Add(assessed.Prune);
                     continue;
                 }
 
                 result.Retained.Add(donor);
+                result.Assessments.Add(assessed.Assessment!);
             }
         }
 
         return result;
     }
 
-    private CandidatePruneWitness? ValidatePair(
+    /// <summary>
+    /// Validates <paramref name="candidate"/> (one side of the pair) in the pair state, scoped to
+    /// its own vehicle, exactly as the main loop validates an ordinary candidate.
+    /// </summary>
+    private PairResult AssessPair(
         CommitmentMechanismContext context,
         InsertionCandidate candidate,
         InsertionCandidate donor,
@@ -284,12 +320,13 @@ public sealed class HardVectorCandidateAssessor
 
         if (!updated.IsSuccess)
         {
-            return new CandidatePruneWitness(
-                candidate.CandidateId,
-                candidate.VehicleId,
-                candidate.NewRequestIds,
-                updated.Failure!.Code,
-                updated.Failure.Message);
+            return PairResult.Pruned(
+                new CandidatePruneWitness(
+                    candidate.CandidateId,
+                    candidate.VehicleId,
+                    candidate.NewRequestIds,
+                    updated.Failure!.Code,
+                    updated.Failure.Message));
         }
 
         var validation = _validator.Validate(
@@ -305,18 +342,24 @@ public sealed class HardVectorCandidateAssessor
         if (!validation.IsValid)
         {
             var witness = validation.Witnesses[0];
-            return new CandidatePruneWitness(
-                candidate.CandidateId,
-                candidate.VehicleId,
-                candidate.NewRequestIds,
-                witness.Code,
-                witness.Message,
-                CommitmentWitnesses: validation.Witnesses);
+            return PairResult.Pruned(
+                new CandidatePruneWitness(
+                    candidate.CandidateId,
+                    candidate.VehicleId,
+                    candidate.NewRequestIds,
+                    witness.Code,
+                    witness.Message,
+                    CommitmentWitnesses: validation.Witnesses));
         }
 
-        return null;
+        return PairResult.Kept(new HardVectorCandidateAssessment(candidate.CandidateId));
     }
 
+    /// <summary>
+    /// Adds the assessed G2 candidates to their vehicle's set: kept ones to the candidates,
+    /// rejected ones to the pruned candidates, each list again in candidate-id order. A set with
+    /// no G2 candidate of its vehicle stays as it is.
+    /// </summary>
     private static void MergeRelocations(
         List<VehicleCandidateSet> outputSets,
         RelocationAssessment relocated)
@@ -348,12 +391,22 @@ public sealed class HardVectorCandidateAssessor
         }
     }
 
+    private sealed record PairResult(
+        HardVectorCandidateAssessment? Assessment,
+        CandidatePruneWitness? Prune)
+    {
+        public static PairResult Kept(HardVectorCandidateAssessment assessment) => new(assessment, null);
+
+        public static PairResult Pruned(CandidatePruneWitness prune) => new(null, prune);
+    }
+
     private sealed class RelocationAssessment
     {
         public List<InsertionCandidate> Retained { get; } = [];
 
         public List<CandidatePruneWitness> Pruned { get; } = [];
 
+        public List<HardVectorCandidateAssessment> Assessments { get; } = [];
 
         public void Prune(InsertionCandidate candidate, string code, string message) =>
             Pruned.Add(

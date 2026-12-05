@@ -6,7 +6,10 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Candidates;
 
-/// <summary>A donor seed holds the rider's stop pair and the suffix it leaves behind.</summary>
+/// <summary>
+/// One waiting rider that may leave <see cref="Donor"/>: its own pickup and drop stops, and the
+/// donor's mutable suffix without them (the root of every donor candidate).
+/// </summary>
 public sealed record WaitingRiderRelocationSeed(
     RideRequest Request,
     VehicleState Donor,
@@ -14,7 +17,16 @@ public sealed record WaitingRiderRelocationSeed(
     RouteStop DropOff,
     IReadOnlyList<RouteStop> DonorSuffix);
 
-/// <summary>Builds mutable donor and receiver routes. The generator owns validation and work limits.</summary>
+/// <summary>
+/// Builds the G2 neighbourhood (waiting-rider relocation). It only builds routes; validation,
+/// work accounting and identities stay in <see cref="InsertionCandidateGenerator"/>.
+/// <list type="bullet">
+/// <item>Eligible riders: confirmed waiting riders of the donor whose pickup and drop are both in
+/// its mutable suffix, by pickup index then ordinal id (waiting riders only).</item>
+/// <item>Receivers: every other vehicle, or the k nearest; each takes the rider's own two stops at
+/// every precedence-preserving position of its mutable suffix and no new request.</item>
+/// </list>
+/// </summary>
 public sealed class WaitingRiderRelocationBuilder
 {
     /// <summary>The seed of every eligible waiting rider of the donor, by pickup index then ordinal id.</summary>
@@ -57,7 +69,10 @@ public sealed class WaitingRiderRelocationBuilder
     }
 
     /// <summary>
-    /// Caps by travel time from the node or edge end to pickup. Missing arcs rank last. Returns IDs in ordinal order.
+    /// Receiver vehicles in ordinal order. With a cap below the fleet size, the k nearest by
+    /// travel time from the vehicle's schedule start node (its node, or the end of its current
+    /// edge, as the schedule projector starts) to the rider's origin; ties by ordinal id; a
+    /// vehicle without a travel arc ranks last.
     /// </summary>
     public IReadOnlyList<VehicleState> Targets(
         OnlineState state,
@@ -89,6 +104,7 @@ public sealed class WaitingRiderRelocationBuilder
             .ToArray();
     }
 
+    /// <summary>Every (pickup, drop) insertion of the rider's own stops into the receiver's suffix.</summary>
     public static IEnumerable<RoutePlan> ReceiverRoutes(
         VehicleState receiver,
         RouteStop pickup,
@@ -151,6 +167,10 @@ public sealed class WaitingRiderRelocationBuilder
         throw new InvalidOperationException("An eligible rider must have both stops in the mutable suffix.");
     }
 
+    /// <summary>
+    /// True when the rider has no stop left in the frozen prefix and exactly one pickup and one drop-off in the mutable
+    /// suffix, so the whole pair can be taken out.
+    /// </summary>
     private static bool HasExactMutablePair(
         RoutePlan route,
         RequestId requestId)

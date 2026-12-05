@@ -6,9 +6,26 @@ using RideBound.Domain.Validation;
 
 namespace RideBound.Algorithms.Candidates;
 
+/// <summary>
+/// The G2 part of <see cref="InsertionCandidateGenerator"/> (waiting-rider relocation): candidates
+/// that move a waiting rider from its vehicle (the donor) to another vehicle (a receiver).
+/// <see cref="WaitingRiderRelocationBuilder"/> builds their routes.
+/// </summary>
 public sealed partial class InsertionCandidateGenerator
 {
-    // Require a feasible donor-only route and one feasible receiver before searching insertions.
+    /// <summary>
+    /// G2 (waiting-rider relocation), mirroring the emulator's reference (generateRelocations in engine.js):
+    /// for each donor in ordinal order and each eligible waiting rider w,
+    /// <list type="number">
+    /// <item>the donor-only route D0 (the suffix without w) must be strictly feasible;</item>
+    /// <item>every receiver route (w's own stops inserted into another vehicle's suffix, no new
+    /// request) is evaluated, and at least one must be feasible;</item>
+    /// <item>donor routes taking the new requests are explored from D0 with the ordinary
+    /// best-first search and work cap.</item>
+    /// </list>
+    /// A rider failing 1 or 2 yields no candidate. Every route is checked physically against the
+    /// reduced state with the move declared; commitments are assessed later, as a pair.
+    /// </summary>
     private RelocationGenerationResult GenerateRelocations(
         OnlineState state,
         IReadOnlyList<RideRequest> requests,
@@ -118,32 +135,37 @@ public sealed partial class InsertionCandidateGenerator
                     donor,
                     requests,
                     options,
+                    ServiceQualityAllowance.Strict,
                     donorFeasible,
                     donorPruned,
                     new RelocationRoot(donorContext, seed.DonorSuffix));
 
                 work = SaturatingAdd(work, exploration.WorkUnits);
-                result.IsComplete &= exploration.IsComplete;
                 result.Add(donorFeasible.Values, donorPruned.Values);
                 result.Add(receiverFeasible.Values, receiverPruned.Values);
             }
 
-            result.Losses.Add(new RelocationCandidateLoss(donor.Id, work));
+            result.Losses.Add(
+                new RelocationCandidateLoss(
+                    donor.Id,
+                    work));
         }
 
         return result;
     }
 
+    /// <summary>The root of a G2 donor search: D0's suffix and the declared move.</summary>
     private sealed record RelocationRoot(
         WaitingRiderRelocation Relocation,
         IReadOnlyList<RouteStop> Suffix);
 
+    /// <summary>
+    /// G2 output, kept per vehicle until it is appended to the ordinary sets after retention.
+    /// </summary>
     private sealed class RelocationGenerationResult
     {
         private readonly Dictionary<VehicleId, List<InsertionCandidate>> _candidates = [];
         private readonly Dictionary<VehicleId, List<CandidatePruneWitness>> _pruned = [];
-
-        public bool IsComplete { get; set; } = true;
 
         public List<RelocationCandidateLoss> Losses { get; } = [];
 
@@ -166,7 +188,10 @@ public sealed partial class InsertionCandidateGenerator
             }
         }
 
-        /// <summary>Merges G2 options in ID order outside the ordinary candidate cap.</summary>
+        /// <summary>
+        /// The set unchanged when G2 produced nothing for its vehicle; otherwise the union,
+        /// still ordered by candidate id. G2 candidates are never capped (emulator-equal).
+        /// </summary>
         public VehicleCandidateSet MergeInto(VehicleCandidateSet set)
         {
             var hasCandidates = _candidates.TryGetValue(set.VehicleId, out var candidates);

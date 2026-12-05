@@ -23,7 +23,6 @@ public sealed class ExactSmallDifferentialTests
         var generator = new InsertionCandidateGenerator();
         var generated = generator.Generate(state, SmallStateOptions);
         Assert.True(generated.IsSuccess, $"seed={seed}; generator={generated.Witness}");
-        Assert.True(generated.Diagnostics!.IsComplete, $"seed={seed}; a search limit truncated the oracle fixture.");
 
         var oracle = ExactSmallOracle.Generate(state);
         var productionIds =

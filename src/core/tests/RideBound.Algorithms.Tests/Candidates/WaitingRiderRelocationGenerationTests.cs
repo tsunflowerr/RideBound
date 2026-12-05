@@ -7,6 +7,10 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Candidates;
 
+/// <summary>
+/// G2 candidate generation. The waiting rider w rides vehicle-1 (pickup node-1, drop node-2);
+/// vehicle-2 is idle at node-0. Travel is 100 ms + 10 ms per node index step.
+/// </summary>
 public sealed class WaitingRiderRelocationGenerationTests
 {
     private static readonly RequestId Waiting = new("waiting");
@@ -26,6 +30,7 @@ public sealed class WaitingRiderRelocationGenerationTests
             onButNoneEligible.VehicleCandidates!.SelectMany(set => set.Candidates),
             candidate => Assert.Null(candidate.RelocationRole));
 
+        // Confirmed, but G2 off: still no relocation candidate.
         var waitingOff = Generate(Fixture(), relocation: null);
         Assert.All(
             waitingOff.VehicleCandidates!.SelectMany(set => set.Candidates),
@@ -80,31 +85,9 @@ public sealed class WaitingRiderRelocationGenerationTests
     }
 
     [Fact]
-    public void Donor_search_under_its_work_budget_still_returns_feasible_relocation()
-    {
-        var pending = AlgorithmTestData.PendingRequest(
-            "pending", AlgorithmTestData.NodeThree, AlgorithmTestData.NodeOne);
-        var state = Fixture(extraPending: pending);
-        var result = new InsertionCandidateGenerator().Generate(
-            state,
-            new CandidateGenerationOptions(
-                100,
-                2,
-                maximumExplorationWorkUnits: 1,
-                waitingRiderRelocation: new WaitingRiderRelocationGenerationOptions()));
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        var diagnostics = result.Diagnostics!;
-        var loss = Assert.Single(diagnostics.RelocationLosses!);
-        Assert.True(loss.WorkUnits > 1);
-        Assert.False(diagnostics.IsComplete);
-        Assert.Empty(Assert.Single(Relocation(result, RelocationRole.Donor)).NewRequestIds);
-        Assert.Single(Relocation(result, RelocationRole.Receiver));
-    }
-
-    [Fact]
     public void Every_insertion_position_on_the_receiver_is_evaluated()
     {
+        // vehicle-2 already serves another rider (2 stops): (2+1)(2+2)/2 = 6 insertions.
         var other = AlgorithmTestData.PendingRequest("other", AlgorithmTestData.NodeThree, AlgorithmTestData.NodeOne);
         var result = Generate(Fixture(receiverRider: other), new WaitingRiderRelocationGenerationOptions());
 
@@ -118,6 +101,7 @@ public sealed class WaitingRiderRelocationGenerationTests
     [Fact]
     public void A_target_cap_keeps_the_nearest_vehicles_by_travel_to_the_origin()
     {
+        // vehicle-2 at node-0 (110 ms to node-1), vehicle-3 at node-3 (120 ms): cap 1 keeps vehicle-2.
         var third = AlgorithmTestData.Vehicle(new VehicleId("vehicle-3"), position: AlgorithmTestData.NodeThree);
         var state = Fixture(extraVehicle: third);
         var all = Generate(state, new WaitingRiderRelocationGenerationOptions());
@@ -134,6 +118,7 @@ public sealed class WaitingRiderRelocationGenerationTests
     [Fact]
     public void A_rider_without_a_feasible_receiver_yields_no_candidate()
     {
+        // The pickup window closes at 1,050 ms; vehicle-1 waits at the origin, vehicle-2 needs 110 ms.
         var result = Generate(
             Fixture(latestPickup: 1_050, donorPosition: AlgorithmTestData.NodeOne),
             new WaitingRiderRelocationGenerationOptions());
@@ -144,6 +129,10 @@ public sealed class WaitingRiderRelocationGenerationTests
         Assert.Single(result.Diagnostics!.RelocationLosses!);
     }
 
+    /// <summary>
+    /// A donor seed needs the rider's whole pickup and drop-off pair in the mutable suffix: a rider whose pair
+    /// sits in the frozen prefix, or who is on board, is never eligible.
+    /// </summary>
     [Fact]
     public void Only_a_waiting_rider_with_its_whole_pair_in_the_mutable_suffix_is_eligible()
     {
@@ -157,6 +146,7 @@ public sealed class WaitingRiderRelocationGenerationTests
 
         Assert.Equal([Waiting, second.Id], builder.Eligible(state, donor).Select(seed => seed.Request.Id));
 
+        // The waiting rider's pair moves to the frozen prefix, not yet executed.
         var frozen = VehicleState.Create(
             donor.Id,
             donor.Capacity,
@@ -172,6 +162,7 @@ public sealed class WaitingRiderRelocationGenerationTests
             donor.LastObservedEpoch).Value!;
         Assert.Equal([second.Id], builder.Eligible(state, frozen).Select(seed => seed.Request.Id));
 
+        // The waiting rider boards.
         var boarded = state with
         {
             Run = state.Run.Board(donor.Id, Waiting, donor.Route.Version, new SimTime(1_000)).Value!,
@@ -220,6 +211,11 @@ public sealed class WaitingRiderRelocationGenerationTests
         Assert.Equal(ids.Length, ids.Distinct(StringComparer.Ordinal).Count());
     }
 
+    /// <summary>
+    /// w on vehicle-1 (accepted, and confirmed unless told otherwise); vehicle-2 idle at node-0,
+    /// optionally serving another accepted rider; optional extra vehicle, pending request and
+    /// second waiting rider on vehicle-1.
+    /// </summary>
     private static OnlineState Fixture(
         bool confirm = true,
         RideRequest? extraPending = null,

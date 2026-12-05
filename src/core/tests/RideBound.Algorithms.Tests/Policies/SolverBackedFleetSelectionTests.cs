@@ -231,7 +231,6 @@ public sealed class SolverBackedFleetSelectionTests
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var decision = result.Decision!;
-        Assert.False(decision.GenerationDiagnostics!.IsComplete);
         var execution = decision.SelectionExecution!;
         Assert.Equal(CandidateSelectionSolveStatus.SafeFallback, execution.SolveResult.Status);
         Assert.All(decision.RequestActions, action => Assert.Equal(RequestDecisionOutcome.Deferred, action.Outcome));

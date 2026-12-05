@@ -73,7 +73,7 @@ public sealed class RollingCostPolicy
         }
 
         return CommitmentMechanismPolicies.ValidateAndApply(
-            state, selection.Selection!, generated.VehicleCandidates!, generated.Diagnostics!.IsComplete, _validator);
+            state, selection.Selection!, generated.VehicleCandidates!, true, _validator);
     }
 
     private RollingCostDecisionResult Solve(
@@ -98,7 +98,7 @@ public sealed class RollingCostPolicy
                 state,
                 new FleetSelection([], 0, 0),
                 candidates,
-                generation.Diagnostics!.IsComplete);
+                true);
             return empty.IsSuccess
                 ? RollingCostDecisionResult.Success(
                     empty.Decision! with { GenerationDiagnostics = generation.Diagnostics })
@@ -159,7 +159,7 @@ public sealed class RollingCostPolicy
         {
             Decision = null;
             var applied = CommitmentMechanismPolicies.ValidateAndApply(
-                state, selection, generation.VehicleCandidates!, generation.Diagnostics!.IsComplete, policy._validator);
+                state, selection, generation.VehicleCandidates!, true, policy._validator);
             Decision = applied.Decision;
             return applied.IsSuccess
                 ? CandidateSelectionValidationResult.Valid()

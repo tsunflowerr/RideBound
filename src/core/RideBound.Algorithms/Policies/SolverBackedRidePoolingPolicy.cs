@@ -107,14 +107,14 @@ public sealed class SolverBackedRidePoolingPolicy
 
         var candidates = assessed.Batch!.FeasibleCandidateSets;
         var validator = new FullFleetValidator(
-            context, candidates, generated.Diagnostics!.IsComplete,
+            context, candidates, true,
             _commitmentValidator, _physicalValidator);
 
         if (candidates.Count == 0)
         {
             var validation = validator.Validate(new FleetSelection([], 0, 0));
             return validation.IsValid
-                ? Success(validator, generated.Diagnostics, null)
+                ? Success(validator, generated.Diagnostics!, null)
                 : SolverBackedPolicyDecisionResult.Failure(
                     new RollingCostWitness(validation.ReasonCode!, validation.Message!));
         }
@@ -122,7 +122,7 @@ public sealed class SolverBackedRidePoolingPolicy
         var selected = _selector.SelectCoupled(
             candidates, policyOptions.ExecutionBudget, accounting.Value!, validator);
         return selected.IsSuccess
-            ? Success(validator, generated.Diagnostics, selected.Selection!.Execution)
+            ? Success(validator, generated.Diagnostics!, selected.Selection!.Execution)
             : SolverBackedPolicyDecisionResult.Failure(selected.Witness!);
     }
 

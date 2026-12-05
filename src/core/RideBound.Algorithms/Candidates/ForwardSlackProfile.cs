@@ -10,7 +10,10 @@ using RideBound.Domain.Vehicles;
 namespace RideBound.Algorithms.Candidates;
 
 /// <summary>
-/// Certifies pure delay on a fixed schedule. Null means unbounded. Larger delays need physical validation.
+/// A conservative delay certificate for a fixed route and fixed projected pickup
+/// schedule. Null delay means unbounded by the remaining hard time constraints.
+/// The profile can prove that a pure delay is safe; exceeding it never proves
+/// infeasibility and therefore cannot replace PhysicalPlanValidator.
 /// </summary>
 public sealed record ForwardSlackProfile(
     CandidateSchedule Schedule,
@@ -48,6 +51,13 @@ public sealed record ForwardSlackProfileBuildResult
 
 public interface IForwardSlackProfileBuilder
 {
+    /// <param name="serviceQuality">
+    /// The vehicle's exogenous service-quality relaxation, or
+    /// <c>null</c> for strict contractual deadlines. The profile certifies delay
+    /// against the same bounds the physical validator enforces; if the two
+    /// disagreed, a route the validator accepts could still lose its slack
+    /// certificate and be pruned.
+    /// </param>
     ForwardSlackProfileBuildResult Build(
         OnlineState state,
         VehicleState vehicle,
@@ -59,7 +69,12 @@ public interface IForwardSlackProfileBuilder
 
 public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
 {
-    private readonly CandidateScheduleEvaluator _scheduleEvaluator = new();
+    private readonly CandidateScheduleEvaluator _scheduleEvaluator;
+
+    public ForwardSlackProfileBuilder()
+    {
+        _scheduleEvaluator = new CandidateScheduleEvaluator();
+    }
 
     public ForwardSlackProfileBuildResult Build(
         OnlineState state,
@@ -179,19 +194,22 @@ public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
             }
         }
 
-        long? certified = null;
+        var certified = new long?[routeStops.Length];
+
         for (var index = routeStops.Length - 1; index >= 0; index--)
         {
-            certified = Minimum(localSlack[index], AddSaturating(waiting[index], certified));
+            var propagated = index == routeStops.Length - 1
+                ? null
+                : AddSaturating(waiting[index], certified[index + 1]);
+            certified[index] = Minimum(localSlack[index], propagated);
         }
 
         return ForwardSlackProfileBuildResult.Success(
             new ForwardSlackProfile(
-                evaluated.Schedule with
-                {
-                    Stops = Array.AsReadOnly(scheduledStops),
-                },
-                certified));
+                evaluated.Schedule,
+                routeStops.Length == 0
+                    ? null
+                    : certified[0]));
     }
 
     private static long? AddSaturating(long left, long? right)
@@ -227,6 +245,15 @@ public sealed class ForwardSlackProfileBuilder : IForwardSlackProfileBuilder
             message);
 }
 
+/// <summary>
+/// Identity of a slack-profile memo entry. The route is compared by exact
+/// structure rather than by a cryptographic fingerprint: this key never leaves
+/// the process and is not part of any published identity, so paying a framed
+/// SHA-256 over every stop on every lookup bought nothing but collision risk.
+/// The distinguishing power is unchanged — two routes share an entry exactly
+/// when their version, executed count, frozen prefix and mutable suffix are
+/// element-wise equal, which is precisely what the fingerprint encoded.
+/// </summary>
 public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
 {
     private readonly int _hash;
@@ -262,6 +289,11 @@ public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
 
     public string TravelSnapshotHash { get; }
 
+    /// <summary>
+    /// Identity of the service-quality relaxation the profile was certified
+    /// under. Two relaxations produce different slack certificates for the same
+    /// route, so they must not share a memo entry.
+    /// </summary>
     public string ServiceQualityDigest { get; }
 
     public static ForwardSlackCacheKey Create(
@@ -313,6 +345,13 @@ public sealed class ForwardSlackCacheKey : IEquatable<ForwardSlackCacheKey>
             && RoutesEqual(Route, other.Route);
     }
 
+    /// <summary>
+    /// Checks an already-created lookup against the exact inputs of a terminal
+    /// evaluation without allocating and hashing a second cache key. Run and
+    /// vehicle snapshots are immutable reference objects; binding the vehicle
+    /// reference therefore already binds its position, load, rider sets and
+    /// active route.
+    /// </summary>
     internal bool Matches(
         OnlineState state,
         VehicleState vehicle,

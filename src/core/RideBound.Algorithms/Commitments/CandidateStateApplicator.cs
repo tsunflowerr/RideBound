@@ -8,12 +8,15 @@ internal static class CandidateStateApplicator
 {
     public const string RelocationRequiresPair = "RELOCATION_REQUIRES_PAIR";
 
-    /// <summary>Applies one ordinary candidate. Use <see cref="ApplyRelocationPair"/> for G2.</summary>
+    /// <summary>
+    /// Applies one ordinary candidate. A G2 candidate is half of a move and fails closed here;
+    /// it is applied only with its partner through <see cref="ApplyRelocationPair"/>.
+    /// </summary>
     public static DomainResult<RideBoundRun> Apply(
         RideBoundRun reducedRun,
         InsertionCandidate candidate)
     {
-        if (candidate.RelocationRole is not null || candidate.RelocatedRequestId is not null)
+        if (candidate.RelocationRole is not null)
         {
             return DomainResult<RideBoundRun>.Fail(
                 RelocationRequiresPair,
@@ -52,7 +55,11 @@ internal static class CandidateStateApplicator
         return DomainResult<RideBoundRun>.Success(run);
     }
 
-    /// <summary>Applies both routes, transfers the rider atomically, then accepts the donor’s new requests in ordinal order.</summary>
+    /// <summary>
+    /// The pair state of one waiting-rider move: the donor route, then the receiver route, then
+    /// the atomic reassignment, then the donor's new requests in ordinal order (the apply order of
+    /// a selected move).
+    /// </summary>
     public static DomainResult<RideBoundRun> ApplyRelocationPair(
         RideBoundRun reducedRun,
         InsertionCandidate donor,
@@ -62,11 +69,7 @@ internal static class CandidateStateApplicator
             || receiver.RelocationRole != RelocationRole.Receiver
             || donor.RelocatedRequestId is not RequestId requestId
             || receiver.RelocatedRequestId != requestId
-            || donor.IsNoOp
-            || receiver.IsNoOp
             || donor.VehicleId == receiver.VehicleId
-            || !reducedRun.Requests.TryGetValue(requestId, out var rider)
-            || rider.AssignedVehicleId != donor.VehicleId
             || receiver.NewRequestIds.Count != 0)
         {
             return DomainResult<RideBoundRun>.Fail(

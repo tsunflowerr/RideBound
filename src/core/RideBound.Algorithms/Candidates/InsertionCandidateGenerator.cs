@@ -9,14 +9,19 @@ namespace RideBound.Algorithms.Candidates;
 
 public sealed partial class InsertionCandidateGenerator
 {
-    private readonly PhysicalPlanValidator _validator = new();
+    private readonly PhysicalPlanValidator _validator;
     private readonly ForwardSlackProfileCache _slackCache;
-    private readonly CandidatePortfolioRetainer _portfolioRetainer = new();
-    private readonly WaitingRiderRelocationBuilder _relocationBuilder = new();
+    private readonly CandidatePortfolioRetainer _portfolioRetainer;
+    private readonly WaitingRiderRelocationBuilder _relocationBuilder;
 
-    public InsertionCandidateGenerator(ForwardSlackProfileCache? slackCache = null)
+    public InsertionCandidateGenerator(
+        ForwardSlackProfileCache? slackCache = null)
     {
-        _slackCache = slackCache ?? new ForwardSlackProfileCache();
+        _validator = new PhysicalPlanValidator();
+        _slackCache = slackCache ?? new ForwardSlackProfileCache(
+            new ForwardSlackProfileBuilder());
+        _portfolioRetainer = new CandidatePortfolioRetainer();
+        _relocationBuilder = new WaitingRiderRelocationBuilder();
     }
 
     public CandidateGenerationResult Generate(
@@ -44,7 +49,6 @@ public sealed partial class InsertionCandidateGenerator
         var requests = pendingRequests
             .Take(options.MaximumNewRequestsPerVehicle)
             .ToArray();
-        var isComplete = requests.Length == pendingRequests.Length;
         var vehicleSets = new List<VehicleCandidateSet>();
         var breaches = new List<ExogenousServiceQualityBreach>();
 
@@ -64,21 +68,24 @@ public sealed partial class InsertionCandidateGenerator
             }
 
             vehicleSets.Add(generated.Candidates!);
-            isComplete &= generated.IsComplete;
             breaches.AddRange(generated.Breaches);
         }
 
         IReadOnlyList<RelocationCandidateLoss>? relocationLosses = null;
+
+        // G2 (WaitingRiderRelocationGenerator.cs) runs only when configured, after the ordinary
+        // search, and its candidates are appended after retention, so the ordinary sets are
+        // unchanged when it is off.
         if (options.WaitingRiderRelocation is { } relocationOptions)
         {
-            var relocations = GenerateRelocations(state, requests, options, relocationOptions);
+            var relocated = GenerateRelocations(state, requests, options, relocationOptions);
+
             for (var index = 0; index < vehicleSets.Count; index++)
             {
-                vehicleSets[index] = relocations.MergeInto(vehicleSets[index]);
+                vehicleSets[index] = relocated.MergeInto(vehicleSets[index]);
             }
 
-            isComplete &= relocations.IsComplete;
-            relocationLosses = relocations.Losses.AsReadOnly();
+            relocationLosses = relocated.Losses;
         }
 
         return CandidateGenerationResult.Success(
@@ -86,8 +93,7 @@ public sealed partial class InsertionCandidateGenerator
             new CandidateGenerationDiagnostics(
                 vehicleSets.Select(set => set.Loss!).ToArray(),
                 breaches.AsReadOnly(),
-                relocationLosses,
-                isComplete));
+                relocationLosses));
     }
 
     private VehicleGenerationResult GenerateForVehicle(
@@ -101,7 +107,10 @@ public sealed partial class InsertionCandidateGenerator
         var prunedById =
             new Dictionary<string, CandidatePruneWitness>(StringComparer.Ordinal);
 
-        // Relax service deadlines only for the unchanged route.
+        // Probe the unchanged active route first. Whatever it can no
+        // longer honour on the two service-quality dimensions is exogenous by
+        // construction. The resulting relaxation is applied only to the safety
+        // no-op; every changed candidate stays strictly contractual.
         var probe = _validator.ProbeServiceQuality(
             state.Run,
             vehicle.Id,
@@ -142,35 +151,57 @@ public sealed partial class InsertionCandidateGenerator
             return VehicleGenerationResult.Failure(noOpFailure);
         }
 
+        // The relief exists to keep the safety no-op alive, and the
+        // no-op is never handed to the simulator: the adapter only submits a
+        // plan when the route actually changed. Every *changed* candidate is
+        // therefore validated against the published contractual bounds, with no
+        // relief at all. Anything looser would let RideBound propose a plan that
+        // FleetPy's own `VehiclePlan.is_feasible` rejects (a job stops on such a
+        // rejection, even when a pickup window is missed by a few milliseconds).
         var exploration = ExploreBestFirst(
-            state, vehicle, pendingRequests, options, feasibleById, prunedById);
+            state,
+            vehicle,
+            pendingRequests,
+            options,
+            ServiceQualityAllowance.Strict,
+            feasibleById,
+            prunedById);
 
         var beforeCap = feasibleById.Values.ToArray();
-        IReadOnlyList<InsertionCandidate> retained = beforeCap;
 
-        if (beforeCap.Length > options.MaximumCandidatesPerVehicle)
+        // Rank once and hand the ordered result to the retainer. Ranking is the
+        // retainer's own precondition, so re-sorting the same pool inside it was
+        // pure duplicated O(n log n) on every vehicle of every epoch.
+        var rankedCandidates = CandidatePortfolioRetainer.Rank(beforeCap).ToArray();
+        var ranked = rankedCandidates.ToList();
+
+        if (ranked.Count > options.MaximumCandidatesPerVehicle)
         {
-            var ranked = CandidatePortfolioRetainer.Rank(beforeCap).ToArray();
             var retention = _portfolioRetainer.RetainRanked(
-                ranked,
+                rankedCandidates,
                 options.MaximumCandidatesPerVehicle);
-            retained = retention.Retained;
+            ranked = retention.Retained.ToList();
         }
+
+        var loss = new VehicleCandidateLoss(exploration.WorkUnits);
 
         return VehicleGenerationResult.Success(
             new VehicleCandidateSet(
                 vehicle.Id,
-                retained
+                ranked
                     .OrderBy(value => value.CandidateId, StringComparer.Ordinal)
                     .ToArray(),
                 prunedById.Values
                     .OrderBy(value => value.CandidateId, StringComparer.Ordinal)
                     .ToArray(),
-                new VehicleCandidateLoss(exploration.WorkUnits)),
-            exploration.IsComplete && retained.Count == beforeCap.Length,
+                loss),
             breaches);
     }
 
+    /// <summary>
+    /// Evaluates the unchanged active route as the safety no-op candidate, under the probed
+    /// allowance. Returns the failure witness when the route cannot be kept, otherwise null.
+    /// </summary>
     private CandidateGenerationWitness? EvaluateNoOp(
         OnlineState state,
         VehicleState vehicle,
@@ -226,19 +257,23 @@ public sealed partial class InsertionCandidateGenerator
         VehicleState vehicle,
         IReadOnlyList<RideRequest> requests,
         CandidateGenerationOptions options,
+        ServiceQualityAllowance serviceQuality,
         IDictionary<string, InsertionCandidate> feasibleById,
         IDictionary<string, CandidatePruneWitness> prunedById,
         RelocationRoot? relocationRoot = null)
     {
         var frontier = new PriorityQueue<ExplorationNode, SearchPriority>(
             SearchPriorityComparer.Instance);
+        // A G2 donor search has the single root D0 (the donor suffix without the moved
+        // rider). Its root-only path is D0 itself, evaluated by the caller like the no-op.
         var root = CreateNode(
-            0,
+            requestIndex: 0,
             relocationRoot?.Suffix ?? vehicle.Route.MutableSuffix,
             []);
+        var rootIsActiveRoute = relocationRoot is null;
         frontier.Enqueue(
             root,
-            CreatePriority(state, vehicle, requests, root, relocationRoot is null));
+            CreatePriority(state, vehicle, requests, serviceQuality, root, rootIsActiveRoute));
         var workUnits = 0L;
 
         while (workUnits < options.MaximumExplorationWorkUnits
@@ -253,8 +288,24 @@ public sealed partial class InsertionCandidateGenerator
                     continue;
                 }
 
-                EvaluateTerminal(
-                    state, vehicle, node, feasibleById, prunedById, relocationRoot?.Relocation);
+                var routeResult = node.Project(vehicle);
+
+                if (routeResult.IsSuccess)
+                {
+                    EvaluateRoute(
+                        state,
+                        vehicle,
+                        routeResult.Value!,
+                        node.InsertedRequestIds,
+                        isNoOp: false,
+                        serviceQuality,
+                        feasibleById,
+                        prunedById,
+                        node.SlackLookup,
+                        relocationRoot?.Relocation,
+                        relocationRoot is null ? null : RelocationRole.Donor);
+                }
+
                 continue;
             }
 
@@ -266,7 +317,9 @@ public sealed partial class InsertionCandidateGenerator
                             state,
                             vehicle,
                             requests,
-                            child)))
+                            serviceQuality,
+                            child,
+                            rootIsActiveRoute)))
                 .ToList();
             children.Sort(
                 (left, right) => SearchPriorityComparer.Instance.Compare(
@@ -279,10 +332,7 @@ public sealed partial class InsertionCandidateGenerator
             }
         }
 
-        var hasUnexploredCandidate = frontier.UnorderedItems.Any(
-            item => item.Element.RequestIndex < requests.Count
-                || item.Element.InsertedRequestIds.Count > 0);
-        return new ExplorationResult(workUnits, !hasUnexploredCandidate);
+        return new ExplorationResult(workUnits);
     }
 
     private static IEnumerable<ExplorationNode> Expand(
@@ -294,6 +344,7 @@ public sealed partial class InsertionCandidateGenerator
             node.Suffix,
             node.InsertedRequestIds);
 
+        // An inserted pickup or drop stop has no service duration (dwell).
         var pickup = new RouteStop(
             CandidateIdentity.CreateStopId(request.Id, RouteStopKind.Pickup),
             request.OriginNodeId,
@@ -309,6 +360,9 @@ public sealed partial class InsertionCandidateGenerator
 
         var baseStops = node.Suffix;
 
+        // Every child of this expansion serves exactly the same request set, so
+        // the inserted-request list is built once and shared as an immutable
+        // snapshot instead of being rebuilt per child.
         var insertedBuffer = new RequestId[node.InsertedRequestIds.Count + 1];
 
         for (var index = 0; index < node.InsertedRequestIds.Count; index++)
@@ -325,6 +379,9 @@ public sealed partial class InsertionCandidateGenerator
                  dropIndex <= baseStops.Count + 1;
                  dropIndex++)
             {
+                // Write the child suffix straight into its final array. The old
+                // form built an intermediate list per pickup slot and copied it
+                // again per drop slot, so every child paid three O(k) copies.
                 var withPair = new RouteStop[baseStops.Count + 2];
                 var source = 0;
 
@@ -349,13 +406,18 @@ public sealed partial class InsertionCandidateGenerator
         OnlineState state,
         VehicleState vehicle,
         IReadOnlyList<RideRequest> requests,
+        ServiceQualityAllowance serviceQuality,
         ExplorationNode node,
-        bool rootIsActiveRoute = true)
+        bool rootIsActiveRoute)
     {
         var remaining = requests.Count - node.RequestIndex;
         var potentialAccepted = node.InsertedRequestIds.Count + remaining;
 
-        var route = node.RequestIndex == 0 && rootIsActiveRoute
+        // The ordinary root is the current route, so it is ranked on that route
+        // directly; a G2 donor root carries a different mutable suffix, so it
+        // (like every expanded node) is projected on its own candidate suffix.
+        var route = node.RequestIndex == 0
+                    && rootIsActiveRoute
             ? vehicle.Route
             : node.Project(vehicle).Value;
         long? slack = 0;
@@ -368,7 +430,7 @@ public sealed partial class InsertionCandidateGenerator
                 route,
                 state.TravelTimes!,
                 state.Run.SimulationTime,
-                ServiceQualityAllowance.Strict);
+                serviceQuality);
             node.SetSlackLookup(profile);
 
             if (profile.Result.IsSuccess)
@@ -394,7 +456,11 @@ public sealed partial class InsertionCandidateGenerator
             suffix.ToArray(),
             Array.AsReadOnly(insertedRequestIds.ToArray()));
 
-    // Takes ownership of the suffix array to avoid copying it in the search loop.
+    /// <summary>
+    /// Builds a node from a suffix array the caller has just allocated and will
+    /// not touch again, and from an already immutable inserted-request snapshot.
+    /// This avoids re-copying both sequences on the expansion hot path.
+    /// </summary>
     private static ExplorationNode CreateOwnedNode(
         int requestIndex,
         RouteStop[] ownedSuffix,
@@ -408,33 +474,6 @@ public sealed partial class InsertionCandidateGenerator
         left > DomainLimits.MaxCanonicalInteger - right
             ? DomainLimits.MaxCanonicalInteger
             : left + right;
-
-    private void EvaluateTerminal(
-        OnlineState state,
-        VehicleState vehicle,
-        ExplorationNode node,
-        IDictionary<string, InsertionCandidate> feasibleById,
-        IDictionary<string, CandidatePruneWitness> prunedById,
-        WaitingRiderRelocation? relocation = null)
-    {
-        var route = node.Project(vehicle);
-
-        if (route.IsSuccess)
-        {
-            EvaluateRoute(
-                state,
-                vehicle,
-                route.Value!,
-                node.InsertedRequestIds,
-                isNoOp: false,
-                ServiceQualityAllowance.Strict,
-                feasibleById,
-                prunedById,
-                node.SlackLookup,
-                relocation,
-                relocation is null ? null : RelocationRole.Donor);
-        }
-    }
 
     private void EvaluateRoute(
         OnlineState state,
@@ -537,6 +576,13 @@ public sealed partial class InsertionCandidateGenerator
                 relocationRole));
     }
 
+    /// <summary>
+    /// A search node. <see cref="StableId"/> and the projected route are both
+    /// derived, deterministic and expensive, so they are computed at most once
+    /// and only if something actually asks for them. The frontier holds far
+    /// more nodes than the work budget can expand, and the priority comparison
+    /// only reaches the identity tie-break when every earlier key ties.
+    /// </summary>
     private sealed class ExplorationNode(
         int requestIndex,
         IReadOnlyList<RouteStop> suffix,
@@ -554,7 +600,11 @@ public sealed partial class InsertionCandidateGenerator
 
         public ForwardSlackCacheLookup? SlackLookup { get; private set; }
 
-        // Preserve the legacy digest token for stable tie-break order.
+        /// <remarks>
+        /// The digest still ends with the token "no-repair", which marked a node outside the removed
+        /// waiting-incumbent repair search (B4). Node ids order the frontier on ties, so the token
+        /// keeps that order unchanged.
+        /// </remarks>
         public string StableId => _stableId ??= $"{RequestIndex:D8}:" +
             CandidateIdentity.CreateSearchNodeDigest(
                 Suffix.Select(stop => stop.StopId.Value)
@@ -583,7 +633,11 @@ public sealed partial class InsertionCandidateGenerator
         ExplorationNode Node,
         SearchPriority Priority);
 
-    // Inserted stops have zero dwell, so total dwell ties within each frontier.
+    /// <summary>
+    /// The tie-break key carries the node rather than its identity string so
+    /// that the identity digest is only computed when the comparison actually
+    /// reaches it. The resulting order is unchanged.
+    /// </summary>
     private readonly record struct SearchPriority(
         int NegativePotentialAcceptedCount,
         int SlackBoundClass,
@@ -613,22 +667,20 @@ public sealed partial class InsertionCandidateGenerator
         }
     }
 
-    private sealed record ExplorationResult(long WorkUnits, bool IsComplete);
+    private sealed record ExplorationResult(long WorkUnits);
 
     private sealed record VehicleGenerationResult(
         VehicleCandidateSet? Candidates,
-        bool IsComplete,
         CandidateGenerationWitness? Witness,
         IReadOnlyList<ExogenousServiceQualityBreach> Breaches)
     {
         public static VehicleGenerationResult Success(
             VehicleCandidateSet candidates,
-            bool isComplete,
             IReadOnlyList<ExogenousServiceQualityBreach> breaches) =>
-            new(candidates, isComplete, null, breaches);
+            new(candidates, null, breaches);
 
         public static VehicleGenerationResult Failure(
             CandidateGenerationWitness witness) =>
-            new(null, false, witness, []);
+            new(null, witness, []);
     }
 }

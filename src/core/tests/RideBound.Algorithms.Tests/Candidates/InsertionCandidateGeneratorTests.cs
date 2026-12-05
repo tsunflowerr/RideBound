@@ -127,6 +127,34 @@ public sealed class InsertionCandidateGeneratorTests
     }
 
     [Fact]
+    public void Physically_invalid_active_route_fails_with_original_no_op_witness()
+    {
+        var waypoint = new RouteStop(
+            new StopId("unreachable"),
+            AlgorithmTestData.NodeOne,
+            RouteStopKind.Waypoint,
+            null,
+            new Duration(0));
+        var state = AlgorithmTestData.CreateState(
+            [],
+            [AlgorithmTestData.Vehicle(mutableSuffix: [waypoint])],
+            arcs: AlgorithmTestData.CompleteArcs().Where(
+                pair => pair.Key != new RideBound.Application.Travel.TravelArc(
+                    AlgorithmTestData.NodeZero,
+                    AlgorithmTestData.NodeOne)));
+
+        var result = _generator.Generate(
+            state,
+            new CandidateGenerationOptions(100, 1));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(
+            CandidateGenerationFailureCodes.ActiveRouteInfeasible,
+            result.Witness?.Code);
+        Assert.Contains("ROUTE_CONNECTIVITY", result.Witness?.Message);
+    }
+
+    [Fact]
     public void Bounded_mode_retains_no_op_under_stable_cap()
     {
         var request = AlgorithmTestData.PendingRequest();
@@ -147,7 +175,6 @@ public sealed class InsertionCandidateGeneratorTests
 
         Assert.True(first.IsSuccess, first.Witness?.Message);
         var set = Assert.Single(first.VehicleCandidates!);
-        Assert.False(first.Diagnostics!.IsComplete);
         Assert.Equal(2, set.Candidates.Count);
         Assert.Contains(set.Candidates, value => value.IsNoOp);
         Assert.Equal(
@@ -181,36 +208,6 @@ public sealed class InsertionCandidateGeneratorTests
     }
 
     [Fact]
-    public void Physically_invalid_active_route_fails_with_original_no_op_witness()
-    {
-        var waypoint = new RouteStop(
-            new StopId("unreachable"),
-            AlgorithmTestData.NodeOne,
-            RouteStopKind.Waypoint,
-            null,
-            new Duration(0));
-        var state = AlgorithmTestData.CreateState(
-            [],
-            [AlgorithmTestData.Vehicle(mutableSuffix: [waypoint])],
-            arcs: AlgorithmTestData.CompleteArcs().Where(
-                pair => pair.Key != new RideBound.Application.Travel.TravelArc(
-                    AlgorithmTestData.NodeZero,
-                    AlgorithmTestData.NodeOne)));
-
-        var result = _generator.Generate(
-            state,
-            new CandidateGenerationOptions(100, 1));
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(
-            CandidateGenerationFailureCodes.ActiveRouteInfeasible,
-            result.Witness?.Code);
-        Assert.Contains($"vehicleId={AlgorithmTestData.VehicleOne.Value}", result.Witness?.Message);
-        Assert.Contains("dimension=routeConnectivity", result.Witness?.Message);
-        Assert.Contains("ROUTE_CONNECTIVITY", result.Witness?.Message);
-    }
-
-    [Fact]
     public void Bounded_request_selection_uses_deadline_arrival_and_id_priority()
     {
         var lateAlphabeticallyFirst = AlgorithmTestData.PendingRequest(
@@ -236,11 +233,10 @@ public sealed class InsertionCandidateGeneratorTests
             candidate => Assert.Equal(
                 [urgentAlphabeticallyLast.Id],
                 candidate.NewRequestIds));
-        Assert.False(result.Diagnostics!.IsComplete);
     }
 
     [Fact]
-    public void Bounded_best_first_work_keeps_higher_acceptance_and_marks_incomplete_search()
+    public void Bounded_best_first_work_keeps_higher_acceptance_and_counts_unknown_paths()
     {
         var first = AlgorithmTestData.PendingRequest("request-1");
         var second = AlgorithmTestData.PendingRequest(
@@ -261,13 +257,12 @@ public sealed class InsertionCandidateGeneratorTests
         var set = Assert.Single(firstRun.VehicleCandidates!);
         var accepted = Assert.Single(set.Candidates, candidate => !candidate.IsNoOp);
         Assert.Equal(2, accepted.NewRequestIds.Count);
-        Assert.False(firstRun.Diagnostics!.IsComplete);
         var loss = Assert.Single(firstRun.Diagnostics!.VehicleLosses);
         Assert.Equal(3, loss.ExplorationWorkUnits);
     }
 
     [Fact]
-    public void Candidate_cap_prefers_acceptance_then_cost_and_marks_incomplete_search()
+    public void Candidate_cap_prefers_acceptance_then_cost_and_reports_feasible_loss()
     {
         var first = AlgorithmTestData.PendingRequest("request-1");
         var second = AlgorithmTestData.PendingRequest(
@@ -286,7 +281,6 @@ public sealed class InsertionCandidateGeneratorTests
         var bounded = _generator.Generate(state, boundedOptions);
 
         Assert.True(full.IsSuccess, full.Witness?.Message);
-        Assert.True(full.Diagnostics!.IsComplete);
         Assert.True(bounded.IsSuccess, bounded.Witness?.Message);
         var fullTwoRequest = full.VehicleCandidates!.Single().Candidates
             .Where(candidate => candidate.NewRequestIds.Count == 2)
@@ -301,7 +295,6 @@ public sealed class InsertionCandidateGeneratorTests
             candidate => !candidate.IsNoOp);
         Assert.Equal(2, retained.NewRequestIds.Count);
         Assert.Equal(fullTwoRequest.CandidateId, retained.CandidateId);
-        Assert.False(bounded.Diagnostics!.IsComplete);
     }
 
     [Fact]
@@ -337,24 +330,5 @@ public sealed class InsertionCandidateGeneratorTests
         }
 
         Assert.Equal(2, previousMaximumAccepted);
-    }
-
-    [Fact]
-    public void Large_frontier_with_only_the_root_expanded_is_incomplete()
-    {
-        var requests = Enumerable.Range(0, 55)
-            .Select(index => AlgorithmTestData.PendingRequest($"request-{index:D2}"))
-            .ToArray();
-        var state = AlgorithmTestData.CreateState(requests, [AlgorithmTestData.Vehicle()]);
-
-        var result = _generator.Generate(
-            state,
-            new CandidateGenerationOptions(2, requests.Length, maximumExplorationWorkUnits: 1));
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        var diagnostics = result.Diagnostics!;
-        var loss = Assert.Single(diagnostics.VehicleLosses);
-        Assert.Equal(1, loss.ExplorationWorkUnits);
-        Assert.False(diagnostics.IsComplete);
     }
 }

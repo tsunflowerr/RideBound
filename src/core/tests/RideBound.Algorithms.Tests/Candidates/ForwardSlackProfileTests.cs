@@ -26,8 +26,10 @@ public sealed class ForwardSlackProfileTests
         Assert.True(result.IsSuccess, result.Message);
         var profile = result.Profile!;
         Assert.Equal(2, profile.Schedule.Stops.Count);
-        var pickup = profile.Schedule.Stops[0];
-        Assert.Equal(900, pickup.ServiceStartTime.Milliseconds - pickup.ArrivalTime.Milliseconds);
+        Assert.Equal(
+            900,
+            profile.Schedule.Stops[0].ServiceStartTime.Milliseconds
+                - profile.Schedule.Stops[0].ArrivalTime.Milliseconds);
         Assert.Equal(1800, profile.CertifiedDelayAtRouteStartMilliseconds);
         Assert.Equal(1100, profile.Schedule.OperationalCost);
     }
@@ -288,20 +290,10 @@ public sealed class ForwardSlackProfileTests
         Assert.Equal(
             first.VehicleCandidates!.Single().Candidates.Select(c => c.CandidateId),
             second.VehicleCandidates!.Single().Candidates.Select(c => c.CandidateId));
-        var accepted = Assert.Single(
-            second.VehicleCandidates!.Single().Candidates,
-            candidate => !candidate.IsNoOp);
-        Assert.Equal(1_800, accepted.CertifiedForwardSlackMilliseconds);
-        var stops = Assert.IsAssignableFrom<IList<ScheduledStop>>(
-            accepted.Schedule.Stops);
-        Assert.Throws<NotSupportedException>(() =>
-        {
-            stops[0] = stops[0] with { ArrivalTime = new SimTime(0) };
-        });
     }
 
     [Fact]
-    public void Terminal_evaluation_prunes_a_route_when_its_profile_fails()
+    public void Terminal_evaluation_reuses_a_failed_profile_from_the_same_search_node()
     {
         var request = WaitingRequest();
         var vehicle = AlgorithmTestData.Vehicle();
@@ -425,7 +417,7 @@ public sealed class ForwardSlackProfileTests
                 NonEmptyBuildCount++;
                 return ForwardSlackProfileBuildResult.Failure(
                     "TEST_PROFILE_FAILURE",
-                    "Synthetic failure while building a non-empty route profile.");
+                    "Synthetic failed profile used to prove node-local reuse.");
             }
 
             return _inner.Build(

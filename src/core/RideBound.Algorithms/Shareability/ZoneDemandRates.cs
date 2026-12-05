@@ -1,13 +1,23 @@
 namespace RideBound.Algorithms.Shareability;
 
+/// <summary>Zone weights lambda_z / |N_z| for origins and destinations, indexed by zone.</summary>
 public sealed record ZoneWeights(IReadOnlyList<double> Origin, IReadOnlyList<double> Destination);
 
-/// <summary>Rates follow lambda.js in requests per second, including rejected riders.</summary>
+/// <summary>
+/// Per-cell zone demand rates lambda_z (requests per second) of the shareability score, as the
+/// comparison emulator defines them (lambda.js), in the same floating-point order:
+/// <list type="bullet">
+/// <item>observations obs^i[z]: requests with arrival in [i*I, (i+1)*I) and origin (destination) zone z,
+/// rejected ones included; zero after the last observed interval;</item>
+/// <item>prior lambda^0[z] = phi * nPrev[z] / 3600, or (sampled / 7200) * |N_z| / N when the prior is empty;</item>
+/// <item>smoothing lambda^i[z] = alpha * obs^{i-1}[z] / (I/1000) + (1 - alpha) * lambda^{i-1}[z];</item>
+/// <item>causal weights for interval i use lambda^i; oracle weights use obs^i / (I/1000).</item>
+/// </list>
+/// </summary>
 public sealed class ZoneDemandRates
 {
     public const double DefaultIntervalMilliseconds = 600_000;
 
-    private readonly Lock cacheLock = new();
     private readonly int zoneCount;
     private readonly int[] zoneSize;
     private readonly double alpha;
@@ -48,11 +58,11 @@ public sealed class ZoneDemandRates
 
     public double IntervalMilliseconds { get; }
 
+    /// <summary>1 when the origin prior was empty and the uniform fallback was used.</summary>
     public int OriginFallbacks { get; }
 
+    /// <summary>1 when the destination prior was empty and the uniform fallback was used.</summary>
     public int DestinationFallbacks { get; }
-
-    public int ObservedIntervals => observedOrigin.Length;
 
     public static ZoneDemandRates Create(
         ShareabilityNetwork network,
@@ -143,43 +153,37 @@ public sealed class ZoneDemandRates
             throw new ArgumentOutOfRangeException(nameof(interval), "Negative interval.");
         }
 
-        lock (cacheLock)
+        if (!causal.TryGetValue(interval, out var weights))
         {
-            if (!causal.TryGetValue(interval, out var weights))
-            {
-                weights = new ZoneWeights(
-                    PerZone(Hat(hatOrigin, observedOrigin, interval)),
-                    PerZone(Hat(hatDestination, observedDestination, interval)));
-                causal[interval] = weights;
-            }
-
-            return weights;
+            weights = new ZoneWeights(
+                PerZone(Hat(hatOrigin, observedOrigin, interval)),
+                PerZone(Hat(hatDestination, observedDestination, interval)));
+            causal[interval] = weights;
         }
+
+        return weights;
     }
 
     /// <summary>Oracle (non-causal diagnostic) weights of interval i: obs^i[z] / (I/1000) / |N_z|.</summary>
     public ZoneWeights Oracle(long interval)
     {
-        lock (cacheLock)
+        if (!oracle.TryGetValue(interval, out var weights))
         {
-            if (!oracle.TryGetValue(interval, out var weights))
+            var origin = new double[zoneCount];
+            var destination = new double[zoneCount];
+            var observedO = Observed(observedOrigin, interval);
+            var observedD = Observed(observedDestination, interval);
+            for (var z = 0; z < zoneCount; z++)
             {
-                var origin = new double[zoneCount];
-                var destination = new double[zoneCount];
-                var observedO = Observed(observedOrigin, interval);
-                var observedD = Observed(observedDestination, interval);
-                for (var z = 0; z < zoneCount; z++)
-                {
-                    origin[z] = observedO[z] / intervalSeconds;
-                    destination[z] = observedD[z] / intervalSeconds;
-                }
-
-                weights = new ZoneWeights(PerZone(origin), PerZone(destination));
-                oracle[interval] = weights;
+                origin[z] = observedO[z] / intervalSeconds;
+                destination[z] = observedD[z] / intervalSeconds;
             }
 
-            return weights;
+            weights = new ZoneWeights(PerZone(origin), PerZone(destination));
+            oracle[interval] = weights;
         }
+
+        return weights;
     }
 
     private static (double[] Prior, int Fallback) Prior(
@@ -236,7 +240,7 @@ public sealed class ZoneDemandRates
         return hat[(int)interval];
     }
 
-    private IReadOnlyList<double> PerZone(double[] lambda)
+    private double[] PerZone(double[] lambda)
     {
         var weights = new double[zoneCount];
         for (var z = 0; z < zoneCount; z++)
@@ -244,6 +248,6 @@ public sealed class ZoneDemandRates
             weights[z] = lambda[z] / zoneSize[z];
         }
 
-        return Array.AsReadOnly(weights);
+        return weights;
     }
 }

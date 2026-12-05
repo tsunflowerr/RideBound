@@ -374,6 +374,41 @@ public sealed class PhysicalPlanValidatorTests
     }
 
     [Fact]
+    public void Edge_progress_near_canonical_bound_returns_a_stable_witness()
+    {
+        var vehicle = VehicleState.Create(
+            TestData.VehicleOne,
+            4,
+            0,
+            new EdgeProgressPosition(
+                TestData.NodeZero,
+                TestData.NodeOne,
+                "edge-overflow",
+                1),
+            [],
+            [],
+            TestData.Route(),
+            0).Value!;
+        var run = TestData.EmptyRun().BootstrapVehicle(vehicle).Value!;
+
+        var result = Validate(
+            run,
+            vehicle.Route,
+            new DictionaryTravelLookup(
+                (
+                    TestData.NodeZero,
+                    TestData.NodeOne,
+                    DomainLimits.MaxCanonicalInteger)),
+            evaluationTimeMs: DomainLimits.MaxCanonicalInteger);
+
+        Assert.False(result.IsFeasible);
+        Assert.Equal(
+            PhysicalViolationCodes.ScheduleOverflow,
+            result.Witness?.Code);
+        Assert.Equal("simTimeMs", result.Witness?.Dimension);
+    }
+
+    [Fact]
     public void Same_invalid_candidate_returns_identical_machine_witness()
     {
         var state = WaitingRun(TestData.PendingRequest(partySize: 5));
@@ -454,6 +489,9 @@ public sealed class PhysicalPlanValidatorTests
     {
         var state = WaitingRun(TestData.PendingRequest(maxRideTimeMs: 50));
 
+        // Detour n-1 -> n-2 -> n-1 -> n-2 before the drop. The relief only
+        // covers the 100 ms the unchanged route already realizes, so the extra
+        // 200 ms this candidate adds is still charged to the decision.
         var candidate = state.Vehicles[TestData.VehicleOne]
             .Route
             .ReplaceMutableSuffix(
@@ -531,6 +569,8 @@ public sealed class PhysicalPlanValidatorTests
         Assert.Equal(50, allowance.LatestPickupBound(new RequestId("r-1"), 50));
         Assert.Equal(50, allowance.MaxRideTimeBound(new RequestId("r-2"), 50));
 
+        // Relief never tightens a bound either: a contractual limit above the
+        // exogenous value wins.
         Assert.Equal(400, allowance.MaxRideTimeBound(new RequestId("r-1"), 400));
     }
 

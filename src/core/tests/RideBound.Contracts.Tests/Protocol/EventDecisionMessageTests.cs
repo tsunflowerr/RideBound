@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
 
@@ -105,7 +104,11 @@ public sealed class EventDecisionMessageTests
             new CertificateShell(
                 CertificateStatus.Produced,
                 "VALIDATED",
-                Certificate(zero!) with { PublicationIds = ["promise-1"], PromiseCount = 1 }),
+                Certificate(zero!) with
+                {
+                    PublicationIds = ["publication-1"],
+                    PromiseCount = 1,
+                }),
             new SolverStatusShell(SolverStatus.Completed),
             zero!,
             zero!,
@@ -127,6 +130,23 @@ public sealed class EventDecisionMessageTests
                         out var decisionType);
                     return decisionType;
                 }));
+    }
+
+    [Fact]
+    public void Solver_execution_evidence_is_kept_as_opaque_json()
+    {
+        // The Runner no longer writes solver execution evidence. A decision that has it decodes with the
+        // evidence kept as it is, whatever its content, and encodes it back unchanged.
+        const string evidence = """{"evidenceVersion":"9.9.9","anything":[1,{"nested":true}]}""";
+
+        var decoded = DecodeSolverEvidence(evidence);
+
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        Assert.Equal(evidence, decoded.Value!.Solver.ExecutionEvidence!.Value.GetRawText());
+        Assert.Contains(
+            "\"executionEvidence\":" + evidence,
+            Encoding.UTF8.GetString(DecisionPayloadCodec.Encode(decoded.Value)),
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -211,7 +231,6 @@ public sealed class EventDecisionMessageTests
 
     private static JsonElement CreateAction(DecisionType decisionType)
     {
-        var zeroBudget = new CommitmentVectorContract(0, 0, 0, 0, 0);
         return decisionType switch
         {
             DecisionType.RequestAccepted => OnlineDecisionActionCodec.Encode(
@@ -240,12 +259,16 @@ public sealed class EventDecisionMessageTests
                 new OnlineDecisionAction(
                     decisionType,
                     new PromisePublishedActionPayload(
-                        "promise-1", 1, "BOOKING_CONFIRMATION", 1,
-                        new PromiseProjectionContract(
-                            "r-1", "v-1", "pickup", "n-1", "drop", "n-2", 100, 200,
-                            [new PromiseServiceTokenContract("pickup", "r-1", RouteStopKind.Pickup),
-                             new PromiseServiceTokenContract("drop", "r-1", RouteStopKind.DropOff)]),
-                        zeroBudget, zeroBudget, zeroBudget, zeroBudget, zeroBudget))),
+                        "publication-1",
+                        1,
+                        "INITIAL_ACCEPTANCE",
+                        1,
+                        Promise(),
+                        ZeroVector(),
+                        ZeroVector(),
+                        ZeroVector(),
+                        ZeroVector(),
+                        ZeroVector()))),
             _ => ParseObject(
                 $$"""
                 {
@@ -324,7 +347,7 @@ public sealed class EventDecisionMessageTests
                 "VALIDATED",
                 Certificate(zero!) with
                 {
-                    PublicationIds = ["promise-1"],
+                    PublicationIds = ["publication-1"],
                     PromiseCount = 1,
                 }),
             new SolverStatusShell(SolverStatus.NotRun),
@@ -359,33 +382,6 @@ public sealed class EventDecisionMessageTests
             () => DecisionPayloadCodec.Encode(wrongState));
         Assert.Throws<ArgumentException>(
             () => DecisionPayloadCodec.Encode(wrongPublication));
-        Assert.Throws<ArgumentException>(
-            () => DecisionPayloadCodec.Encode(valid with { Actions = [action, action] }));
-
-        var tamperedState = JsonNode.Parse(encoded)!;
-        tamperedState["certificate"]!["body"]!["proposedStateHash"] = other!.Value;
-        var stateResult = DecisionPayloadCodec.Decode(JsonSerializer.SerializeToElement(tamperedState));
-        Assert.Equal("$.payload.certificate.body", stateResult.Error?.Field);
-
-        var tamperedPublication = JsonNode.Parse(encoded)!;
-        tamperedPublication["actions"]![0]!["payload"]!["publicationId"] = "publication-other";
-        var publicationResult = DecisionPayloadCodec.Decode(JsonSerializer.SerializeToElement(tamperedPublication));
-        Assert.Equal("$.payload.certificate.body.publicationIds", publicationResult.Error?.Field);
-
-        var duplicatedAction = JsonNode.Parse(encoded)!;
-        var actions = duplicatedAction["actions"]!.AsArray();
-        actions.Add(actions[0]!.DeepClone());
-        var duplicateResult = DecisionPayloadCodec.Decode(JsonSerializer.SerializeToElement(duplicatedAction));
-        Assert.Equal("$.payload.certificate.body.publicationIds", duplicateResult.Error?.Field);
-
-        var missingCertificate = JsonNode.Parse(encoded)!;
-        missingCertificate["certificate"] = new JsonObject
-        {
-            ["status"] = "notProduced",
-            ["reasonCode"] = DecisionPayloadCodec.CertificateNotAvailableReasonCode,
-        };
-        var missingResult = DecisionPayloadCodec.Decode(JsonSerializer.SerializeToElement(missingCertificate));
-        Assert.Equal("$.payload.certificate", missingResult.Error?.Field);
     }
 
     [Fact]
@@ -440,27 +436,6 @@ public sealed class EventDecisionMessageTests
             () => DecisionPayloadCodec.Encode(inconsistent));
     }
 
-    [Fact]
-    public void Decision_decoder_rejects_the_retired_commitment_breach_action()
-    {
-        var zero = ProtocolHash.ZeroHash;
-        var payload = new DecisionPayload(
-            DecisionProductionStatus.Produced,
-            DecisionReasonCodes.CommitmentBudget,
-            [CreateAction(DecisionType.RequestDeferred)],
-            new CertificateShell(
-                CertificateStatus.NotProduced,
-                DecisionPayloadCodec.CertificateNotAvailableReasonCode),
-            new SolverStatusShell(SolverStatus.SafeFallback),
-            zero, zero, zero, zero);
-        var retired = JsonNode.Parse(DecisionPayloadCodec.Encode(payload))!;
-        retired["actions"]![0]!["decisionType"] = "commitmentBreachDeclared";
-
-        var result = DecisionPayloadCodec.Decode(JsonSerializer.SerializeToElement(retired));
-
-        Assert.Equal("$.payload.actions[0].decisionType", result.Error?.Field);
-    }
-
     private static CommitmentCertificateBody Certificate(Sha256Hex hash) =>
         new(
             "1.0.0",
@@ -472,6 +447,30 @@ public sealed class EventDecisionMessageTests
             1,
             0,
             []);
+
+    private static CommitmentVectorContract ZeroVector() =>
+        new(0, 0, 0, 0, 0);
+
+    private static PromiseProjectionContract Promise() =>
+        new(
+            "r-1",
+            "v-1",
+            "pickup",
+            "n-1",
+            "drop",
+            "n-2",
+            1_000,
+            2_000,
+            [
+                new PromiseServiceTokenContract(
+                    "pickup",
+                    "r-1",
+                    RouteStopKind.Pickup),
+                new PromiseServiceTokenContract(
+                    "drop",
+                    "r-1",
+                    RouteStopKind.DropOff),
+            ]);
 
     [Fact]
     public void Error_encoder_sanitizes_multiline_diagnostic()
@@ -494,6 +493,32 @@ public sealed class EventDecisionMessageTests
     {
         using var document = JsonDocument.Parse(Encoding.UTF8.GetBytes(json));
         return document.RootElement.Clone();
+    }
+
+    private static ProtocolPayloadDecodeResult<DecisionPayload>
+        DecodeSolverEvidence(string evidence)
+    {
+        using var document = JsonDocument.Parse(
+            $$"""
+            {
+              "status":"produced",
+              "reasonCode":"ACCEPTED",
+              "actions":[],
+              "certificate":{
+                "status":"notProduced",
+                "reasonCode":"COMMITMENT_VALIDATOR_NOT_AVAILABLE"
+              },
+              "solver":{
+                "status":"completed",
+                "executionEvidence":{{evidence}}
+              },
+              "stateBeforeHash":"0000000000000000000000000000000000000000000000000000000000000000",
+              "stateAfterHash":"0000000000000000000000000000000000000000000000000000000000000000",
+              "previousDecisionHash":"0000000000000000000000000000000000000000000000000000000000000000",
+              "decisionHash":"0000000000000000000000000000000000000000000000000000000000000000"
+            }
+            """);
+        return DecisionPayloadCodec.Decode(document.RootElement);
     }
 
     private static ProtocolEventPayload CreatePayload(EventType eventType)

@@ -272,7 +272,7 @@ public sealed partial class RunnerSession
                 online.Actions!,
                 online.Certificate ?? new CertificateShell(
                     CertificateStatus.NotProduced,
-                    DecisionPayloadCodec.CertificateNotAvailableReasonCode),
+                    "COMMITMENT_VALIDATOR_NOT_AVAILABLE"),
                 new SolverStatusShell(online.Solver),
                 _stateHash,
                 stateAfterHash,
@@ -287,11 +287,11 @@ public sealed partial class RunnerSession
                 nextSimulationTime);
             shell = new DecisionPayload(
                 DecisionProductionStatus.NotProduced,
-                DecisionPayloadCodec.StructuralOnlyReasonCode,
+                DecisionReasonCodes.Wp1StructuralOnly,
                 [],
                 new CertificateShell(
                     CertificateStatus.NotProduced,
-                    DecisionPayloadCodec.CertificateNotAvailableReasonCode),
+                    "COMMITMENT_VALIDATOR_NOT_AVAILABLE"),
                 new SolverStatusShell(SolverStatus.NotRun),
                 _stateHash,
                 stateAfterHash,
@@ -302,11 +302,12 @@ public sealed partial class RunnerSession
         var canonicalInput = CreateCanonicalInputParts(canonicalBatch);
         var canonicalDecision = CanonicalJson.Canonicalize(
             DecisionPayloadCodec.Encode(shell, hashProjection: true));
-        var decisionHash = _c1Configuration is not null
-            ? ProtocolHash.CalculateDecisionHashLight(
-                _previousDecisionHash, _manifestHash, _identity!.Manifest.PolicyVersion, canonicalInput, canonicalDecision)
-            : ProtocolHash.CalculateDecisionHash(
-                _previousDecisionHash, _manifestHash, _identity!.Manifest.PolicyVersion, canonicalInput, canonicalDecision);
+        var decisionHash = ProtocolHash.CalculateDecisionHashLight(
+            _previousDecisionHash,
+            _manifestHash,
+            _identity!.Manifest.PolicyVersion,
+            canonicalInput,
+            canonicalDecision);
         var decision = shell with { DecisionHash = decisionHash };
         var response = CreateEnvelope(
             "decision",

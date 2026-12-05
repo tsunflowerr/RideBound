@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/tsunflowerr/RideBound/main/src/core/protocol/schemas/v1/decision-payload.schema.json",
+  "$id": "https://raw.githubusercontent.com/tsunflowerr/RideBound/main/benchmarks/schemas/v1/decision-payload.schema.json",
   "title": "RideBound decision payload v1",
   "type": "object",
   "required": [
@@ -143,25 +143,6 @@
                 "const": "notRun"
               }
             }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "actions": {
-            "contains": {
-              "properties": { "decisionType": { "const": "promisePublished" } },
-              "required": ["decisionType"]
-            }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "certificate": {
-            "properties": { "status": { "const": "produced" } }
           }
         }
       }

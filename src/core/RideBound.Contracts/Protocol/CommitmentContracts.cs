@@ -60,7 +60,7 @@ public sealed record CommitmentCertificateBody(
     long PromiseCount,
     IReadOnlyList<CertificateWitnessContract> Witnesses);
 
-public static class CommitmentContractCodec
+internal static class CommitmentContractCodec
 {
     public const string CurrentCertificateVersion = "1.0.0";
 
@@ -108,7 +108,7 @@ public static class CommitmentContractCodec
     private static readonly IReadOnlySet<string> TokenFields =
         Fields("stopId", "requestId", "kind");
 
-    internal static void WriteCertificateBody(
+    public static void WriteCertificateBody(
         Utf8JsonWriter writer,
         CommitmentCertificateBody body)
     {
@@ -142,7 +142,7 @@ public static class CommitmentContractCodec
         writer.WriteEndObject();
     }
 
-    internal static ProtocolValueReadResult<CommitmentCertificateBody>
+    public static ProtocolValueReadResult<CommitmentCertificateBody>
         ReadCertificateBody(JsonElement element, string path)
     {
         var objectError = ProtocolPayloadReader.ValidateObject(

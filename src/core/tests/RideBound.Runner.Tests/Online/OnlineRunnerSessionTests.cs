@@ -506,9 +506,31 @@ public sealed partial class OnlineRunnerSessionTests
     {
         var response = ReadStreamedEnvelope(session.Process(CreateCheckpointRequest()));
         Assert.Equal("checkpoint", response.MessageType.Value);
-        var decoded = CheckpointPayloadCodec.Decode(response.Payload);
-        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
-        return decoded.Value!;
+        return DecodeCheckpoint(response.Payload);
+    }
+
+    private static CheckpointPayload DecodeCheckpoint(JsonElement payload)
+    {
+        var content = payload.GetProperty("content");
+        var checkpoint = new CheckpointPayload(
+            payload.GetProperty("checkpointVersion").GetString()!,
+            ReadHash(payload, "checkpointHash"),
+            new CheckpointContent(
+                ReadHash(content, "manifestHash"),
+                ReadHash(content, "stateHash"),
+                ReadHash(content, "previousDecisionHash"),
+                content.GetProperty("appliedEpoch").GetInt64(),
+                content.GetProperty("nextEventSeq").GetInt64(),
+                content.GetProperty("simTimeMs").GetInt64(),
+                content.GetProperty("onlineState").Clone()));
+        Assert.Equal(checkpoint.CheckpointHash, CheckpointPayloadCodec.CalculateHash(checkpoint.Content));
+        return checkpoint;
+    }
+
+    private static Sha256Hex ReadHash(JsonElement element, string name)
+    {
+        Assert.True(Sha256Hex.TryCreate(element.GetProperty(name).GetString(), out var hash));
+        return hash!;
     }
 
     private static byte[] CreateCheckpointRequest() =>

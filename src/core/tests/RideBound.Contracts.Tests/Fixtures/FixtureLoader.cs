@@ -1,5 +1,5 @@
-using System.Reflection;
 using System.Text;
+using RideBound.Tests;
 
 namespace RideBound.Contracts.Tests.Fixtures;
 
@@ -15,14 +15,18 @@ internal static class FixtureLoader
     public static string ReadSchemaUtf8(string relativePath) =>
         ReadUnderRoot(SchemaRoot, relativePath);
 
-    public static string GetFixturePath(string relativePath) => GetAssetPath(FixtureRoot, relativePath);
-
-    public static string GetSchemaPath(string relativePath) => GetAssetPath(SchemaRoot, relativePath);
-
-    private static string GetAssetPath(string assetRoot, string relativePath)
+    public static string GetSchemaPath(string relativePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
-        return BuildFullPath(assetRoot, ValidateRelativePath(relativePath, assetRoot));
+        var normalizedPath = ValidateRelativePath(relativePath, SchemaRoot);
+        return BuildFullPath(SchemaRoot, normalizedPath);
+    }
+
+    public static string GetFixturePath(string relativePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
+        var normalizedPath = ValidateRelativePath(relativePath, FixtureRoot);
+        return BuildFullPath(FixtureRoot, normalizedPath);
     }
 
     private static string ReadUnderRoot(string assetRoot, string relativePath)
@@ -60,41 +64,9 @@ internal static class FixtureLoader
 
     private static string BuildFullPath(string assetRoot, string normalizedPath)
     {
-        var coreRoot = FindCoreRoot();
         return Path.Combine(
-            coreRoot,
+            TestPaths.Root(),
             assetRoot.Replace('/', Path.DirectorySeparatorChar),
             normalizedPath.Replace('/', Path.DirectorySeparatorChar));
-    }
-
-    private static string FindCoreRoot()
-    {
-        var configuredRoot = typeof(FixtureLoader)
-            .Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .SingleOrDefault(
-                attribute => attribute.Key == "RideBoundCoreRoot")
-            ?.Value;
-
-        if (configuredRoot is not null
-            && File.Exists(Path.Combine(configuredRoot, "RideBound.slnx")))
-        {
-            return configuredRoot;
-        }
-
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (current is not null)
-        {
-            if (File.Exists(Path.Combine(current.FullName, "RideBound.slnx")))
-            {
-                return current.FullName;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new DirectoryNotFoundException(
-            "Could not find the RideBound core root from the test output directory.");
     }
 }

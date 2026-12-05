@@ -45,7 +45,7 @@ public sealed class RunnerSessionTests
         Assert.Equal(CertificateStatus.NotProduced, decision.Value.Certificate.Status);
         Assert.Equal(SolverStatus.NotRun, decision.Value.Solver.Status);
         Assert.Equal(
-            DecisionPayloadCodec.StructuralOnlyReasonCode,
+            DecisionReasonCodes.Wp1StructuralOnly,
             decision.Value.ReasonCode);
         Assert.Equal(RunnerSessionStatus.AwaitingDecisionApplied, session.Status);
         Assert.Equal(0, session.AppliedEpoch);

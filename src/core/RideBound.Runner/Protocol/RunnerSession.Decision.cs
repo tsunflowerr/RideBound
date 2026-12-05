@@ -104,7 +104,7 @@ public sealed partial class RunnerSession
                 CertificateStatus.Produced,
                 "VALIDATED",
                 new CommitmentCertificateBody(
-                    CommitmentContractCodec.CurrentCertificateVersion,
+                    "1.0.0",
                     "commitment-validator-v1",
                     NormalOperation: true,
                     _stateHash,

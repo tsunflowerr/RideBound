@@ -10,9 +10,6 @@ public static class ProtocolHash
     private static readonly byte[] ManifestDomain =
         "RideBound.ManifestHash.v1\0"u8.ToArray();
 
-    private static readonly byte[] DecisionDomain =
-        "RideBound.DecisionHash.v1\0"u8.ToArray();
-
     private static readonly byte[] StateIdentityDomain =
         "RideBound.StateIdentityHash.v1\0"u8.ToArray();
 
@@ -28,34 +25,12 @@ public static class ProtocolHash
             [new HashFrame("canonicalManifest", canonical)]);
     }
 
-    public static Sha256Hex CalculateDecisionHash(
-        Sha256Hex previousDecisionHash,
-        Sha256Hex manifestHash,
-        string policyVersion,
-        ReadOnlySpan<byte> canonicalInputState,
-        ReadOnlySpan<byte> canonicalDecision) =>
-        CalculateDecisionHash(
-            previousDecisionHash,
-            manifestHash,
-            policyVersion,
-            [canonicalInputState.ToArray()],
-            canonicalDecision);
-
-    public static Sha256Hex CalculateDecisionHash(
-        Sha256Hex previousDecisionHash,
-        Sha256Hex manifestHash,
-        string policyVersion,
-        IReadOnlyList<ReadOnlyMemory<byte>> canonicalInputStateParts,
-        ReadOnlySpan<byte> canonicalDecision) =>
-        CalculateDecisionHash(
-            DecisionDomain,
-            previousDecisionHash,
-            manifestHash,
-            policyVersion,
-            canonicalInputStateParts,
-            canonicalDecision);
-
-    /// <summary>Chains the manifest, event batch, state identity and decision under the light audit domain (ADR-089).</summary>
+    /// <summary>
+    /// Light audit: the decision hash chains the previous decision, the manifest, the
+    /// event batch, the state identity (epoch, sequence, simulation time and the state hash field)
+    /// and the decision, but not the canonical online state, which is not hashed per decision in
+    /// this mode. Its own domain keeps it from being mistaken for a v1 hash.
+    /// </summary>
     public static Sha256Hex CalculateDecisionHashLight(
         Sha256Hex previousDecisionHash,
         Sha256Hex manifestHash,

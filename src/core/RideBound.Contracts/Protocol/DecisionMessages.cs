@@ -36,7 +36,9 @@ public sealed record CertificateShell(
     string ReasonCode,
     CommitmentCertificateBody? Body = null);
 
-public sealed record SolverStatusShell(SolverStatus Status);
+public sealed record SolverStatusShell(
+    SolverStatus Status,
+    JsonElement? ExecutionEvidence = null);
 
 public sealed record DecisionPayload(
     DecisionProductionStatus Status,
@@ -110,12 +112,6 @@ public static class DecisionReasonCodes
 
 public static class DecisionPayloadCodec
 {
-    public const string StructuralOnlyReasonCode =
-        DecisionReasonCodes.Wp1StructuralOnly;
-
-    public const string CertificateNotAvailableReasonCode =
-        "COMMITMENT_VALIDATOR_NOT_AVAILABLE";
-
     private static readonly IReadOnlySet<string> Fields =
         new HashSet<string>(StringComparer.Ordinal)
         {
@@ -149,6 +145,7 @@ public static class DecisionPayloadCodec
         new HashSet<string>(StringComparer.Ordinal)
         {
             "status",
+            "executionEvidence",
         };
 
     public static ProtocolPayloadDecodeResult<DecisionPayload> Decode(
@@ -365,6 +362,7 @@ public static class DecisionPayloadCodec
 
                 foreach (var action in payload.Actions)
                 {
+                    ValidateActionForEncoding(action, payload);
                     action.WriteTo(writer);
                 }
 
@@ -377,18 +375,26 @@ public static class DecisionPayloadCodec
                 writer.WriteString(
                     "reasonCode",
                     payload.Certificate.ReasonCode);
-                if (payload.Certificate.Body is { } certificateBody)
+
+                if (payload.Certificate.Body is not null)
                 {
                     writer.WritePropertyName("body");
-                    CommitmentContractCodec.WriteCertificateBody(writer, certificateBody);
+                    CommitmentContractCodec.WriteCertificateBody(
+                        writer,
+                        payload.Certificate.Body);
                 }
-
                 writer.WriteEndObject();
                 writer.WritePropertyName("solver");
                 writer.WriteStartObject();
                 writer.WriteString(
                     "status",
                     ToProtocolValue(payload.Solver.Status));
+
+                if (payload.Solver.ExecutionEvidence is { } executionEvidence)
+                {
+                    writer.WritePropertyName("executionEvidence");
+                    executionEvidence.WriteTo(writer);
+                }
                 writer.WriteEndObject();
                 writer.WriteString(
                     "stateBeforeHash",
@@ -422,11 +428,13 @@ public static class DecisionPayloadCodec
                 nameof(payload));
         }
 
-        var fields = action.EnumerateObject()
+        var names = action.EnumerateObject()
             .Select(property => property.Name)
-            .ToHashSet(StringComparer.Ordinal);
+            .ToArray();
+        var fields = names.ToHashSet(StringComparer.Ordinal);
 
-        if (!fields.SetEquals(ActionFields)
+        if (fields.Count != names.Length
+            || !fields.SetEquals(ActionFields)
             || action.GetProperty("decisionType").ValueKind != JsonValueKind.String
             || !DecisionTypeVocabulary.TryParse(
                 action.GetProperty("decisionType").GetString(),
@@ -439,7 +447,10 @@ public static class DecisionPayloadCodec
         }
 
         var error = OnlineDecisionActionCodec.ValidatePayload(
-            decisionType, action.GetProperty("payload"), "$.payload.actions[].payload");
+            decisionType,
+            action.GetProperty("payload"),
+            "$.payload.actions[].payload");
+
         if (error is not null)
         {
             throw new ArgumentException(error.Message, nameof(payload));
@@ -467,9 +478,27 @@ public static class DecisionPayloadCodec
             ValidateActionForEncoding(action, payload);
         }
 
-        if (payload.Certificate.Status == CertificateStatus.NotProduced && payload.Certificate.Body is not null)
+        if (payload.Certificate.Status == CertificateStatus.Produced)
         {
-            throw new ArgumentException("A notProduced certificate cannot contain a body.", nameof(payload));
+            if (payload.Certificate.Body is null)
+            {
+                throw new ArgumentException(
+                    "A produced certificate requires a body.",
+                    nameof(payload));
+            }
+
+            // This validates certificate version, collections, counts and witnesses
+            // before any bytes are emitted.
+            _ = ProtocolPayloadReader.Write(
+                writer => CommitmentContractCodec.WriteCertificateBody(
+                    writer,
+                    payload.Certificate.Body));
+        }
+        else if (payload.Certificate.Body is not null)
+        {
+            throw new ArgumentException(
+                "A notProduced certificate cannot contain a body.",
+                nameof(payload));
         }
 
         var semanticError = ValidateDecisionSemantics(
@@ -497,7 +526,8 @@ public static class DecisionPayloadCodec
         if (status == DecisionProductionStatus.NotProduced
             && (actions.Count != 0
                 || certificate.Status != CertificateStatus.NotProduced
-                || solver.Status != SolverStatus.NotRun))
+                || solver.Status != SolverStatus.NotRun
+                || solver.ExecutionEvidence is not null))
         {
             return new ProtocolPayloadError(
                 ProtocolPayloadErrorCode.InvalidValue,
@@ -583,7 +613,9 @@ public static class DecisionPayloadCodec
             element,
             path,
             "reasonCode");
-        var hasBody = element.TryGetProperty("body", out var bodyElement);
+        var bodyProperty = element.TryGetProperty("body", out var bodyElement)
+            ? ProtocolValueReadResult<JsonElement>.Success(bodyElement)
+            : ProtocolValueReadResult<JsonElement>.Success(default);
         var error = HelloPayloadCodec.FirstError(statusText.Error, reasonCode.Error);
 
         if (error is not null)
@@ -604,7 +636,7 @@ public static class DecisionPayloadCodec
 
         if (status == CertificateStatus.Produced)
         {
-            if (!hasBody)
+            if (bodyProperty.Value.ValueKind != JsonValueKind.Object)
             {
                 return ProtocolPayloadDecodeResult<CertificateShell>.Failure(
                     new ProtocolPayloadError(
@@ -614,7 +646,7 @@ public static class DecisionPayloadCodec
             }
 
             var decodedBody = CommitmentContractCodec.ReadCertificateBody(
-                bodyElement,
+                bodyProperty.Value,
                 $"{path}.body");
 
             if (!decodedBody.IsSuccess)
@@ -625,7 +657,7 @@ public static class DecisionPayloadCodec
 
             body = decodedBody.Value;
         }
-        else if (hasBody)
+        else if (bodyProperty.Value.ValueKind != JsonValueKind.Undefined)
         {
             return ProtocolPayloadDecodeResult<CertificateShell>.Failure(
                 new ProtocolPayloadError(
@@ -672,8 +704,13 @@ public static class DecisionPayloadCodec
                     "Unknown solver status."));
         }
 
+        // The Runner no longer writes solver execution evidence; a decision that has it keeps it as opaque JSON.
+        JsonElement? executionEvidence = element.TryGetProperty("executionEvidence", out var evidenceElement)
+            ? evidenceElement.Clone()
+            : null;
+
         return ProtocolPayloadDecodeResult<SolverStatusShell>.Success(
-            new SolverStatusShell(status));
+            new SolverStatusShell(status, executionEvidence));
     }
 
     private static bool TryReadHash(string? value, out Sha256Hex? hash) =>

@@ -80,7 +80,15 @@ public static class OnlineDecisionActionCodec
                 ValidateVehiclePlan(payload, path),
             DecisionType.PromisePublished =>
                 ValidatePromisePublished(payload, path),
-            _ => null,
+            DecisionType.OfferProposed =>
+                ProtocolPayloadReader.ValidateObject(
+                    payload,
+                    path,
+                    Fields()),
+            _ => new ProtocolPayloadError(
+                ProtocolPayloadErrorCode.InvalidValue,
+                path,
+                "Decision action type is unsupported."),
         };
     }
 

@@ -7,6 +7,22 @@ namespace RideBound.Contracts.Tests.Protocol;
 
 public sealed class ProtocolVersionCompatibilityTests
 {
+    [Fact]
+    public void Patch_version_uses_same_canonical_semantics()
+    {
+        var fixture = FixtureLoader.ReadUtf8(
+            "compatibility/valid-patch-version.json");
+
+        var envelope = ProtocolEnvelopeCodec.Decode(Encoding.UTF8.GetBytes(fixture));
+
+        Assert.True(envelope.IsSuccess);
+        Assert.Equal("1.0.7", envelope.Envelope?.SchemaVersion.ToString());
+
+        var hello = HelloPayloadCodec.Decode(envelope.Envelope!.Payload);
+        Assert.True(hello.IsSuccess);
+        Assert.Equal("fixture-adapter", hello.Value?.AdapterId);
+    }
+
     [Theory]
     [InlineData(
         "compatibility/invalid-unsupported-major.json",

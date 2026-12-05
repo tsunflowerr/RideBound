@@ -5,7 +5,7 @@ namespace RideBound.Contracts.Tests.Protocol;
 public sealed class Wp4PolicyConfigurationBindingTests
 {
     [Fact]
-    public void Domain_separated_identity_matches_the_reference_digest()
+    public void Canonical_document_and_domain_separated_identity_are_exact()
     {
         Assert.True(Sha256Hex.TryCreate(new string('1', 64), out var commitment));
         Assert.True(Sha256Hex.TryCreate(new string('2', 64), out var wp4));

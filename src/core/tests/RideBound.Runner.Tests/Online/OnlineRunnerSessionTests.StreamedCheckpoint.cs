@@ -37,9 +37,7 @@ public sealed partial class OnlineRunnerSessionTests
         var checkpointRequest = CreateCheckpointRequest();
         var result = session.Process(checkpointRequest);
         var envelope = ReadStreamedEnvelope(result);
-        var parsed = CheckpointPayloadCodec.Decode(envelope.Payload);
-        Assert.True(parsed.IsSuccess, parsed.Error?.Message);
-        var checkpoint = parsed.Value!;
+        var checkpoint = DecodeCheckpoint(envelope.Payload);
         var state = checkpoint.Content.OnlineState;
         var request = Assert.Single(state.GetProperty("requests").EnumerateArray());
         Assert.Equal(CheckpointServiceClass, request.GetProperty("serviceClass").GetString());

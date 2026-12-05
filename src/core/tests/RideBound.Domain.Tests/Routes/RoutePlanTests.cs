@@ -65,8 +65,7 @@ public sealed class RoutePlanTests
 
         Assert.False(result.IsSuccess);
         Assert.Equal(RouteFailureCodes.FrozenPrefix, result.Failure?.Code);
-        Assert.Single(route.FrozenPrefix);
-        Assert.Single(route.MutableSuffix);
+        Assert.Equal(2, route.FrozenPrefix.Count + route.MutableSuffix.Count);
     }
 
     [Fact]

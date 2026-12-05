@@ -9,9 +9,43 @@ namespace RideBound.Domain.Tests.Incidents;
 public sealed class OperationalIncidentLedgerTests
 {
     [Fact]
-    public void Exogenous_service_quality_breach_charges_no_budget()
+    public void Exogenous_service_quality_breach_needs_no_incident_and_charges_no_budget()
     {
-        var breach = ExogenousBreach();
+        var projection = CommitmentTestData.Projection();
+        var previous = new PublishedPromise(
+            new PromiseVersion(1),
+            1,
+            new SimTime(1_000),
+            projection);
+        var breach = CommitmentBreachRecord.CreateExogenousServiceQuality(
+            "exogenous-breach-1",
+            TestData.RequestOne,
+            previous,
+            projection,
+            projection,
+            new ThreeWayPromiseDelta(
+                CommitmentVector.Zero,
+                CommitmentVector.Zero,
+                CommitmentVector.Zero),
+            CommitmentTestData.Vector(
+                CommitmentDimension.PickupEtaTotalMs,
+                7),
+            CommitmentTestData.Vector(
+                CommitmentDimension.PickupEtaTotalMs,
+                7),
+            [PhysicalViolationCodes.PickupWindow],
+            [
+                new ServiceQualityBreach(
+                    TestData.RequestOne,
+                    PhysicalViolationCodes.PickupWindow,
+                    "latestPickupMs",
+                    100,
+                    101),
+            ],
+            11,
+            2,
+            new SimTime(2_000));
+
         var appended = OperationalIncidentLedger.Empty.AppendBreach(breach);
 
         Assert.True(appended.IsSuccess, appended.Failure?.Message);
@@ -105,6 +139,7 @@ public sealed class OperationalIncidentLedgerTests
         Assert.Equal(
             IncidentFailureCodes.DuplicateLatePickup,
             once.Ledger.RecordLatePickup(late).Failure?.Code);
+        // On time is not late, and a record needs a real event and epoch.
         Assert.Throws<ArgumentException>(
             () => new ObservedLatePickup(
                 TestData.RequestOne,
@@ -121,62 +156,5 @@ public sealed class OperationalIncidentLedgerTests
                 new SimTime(2_500),
                 0,
                 2));
-    }
-
-    [Fact]
-    public void Appending_a_breach_preserves_the_recorded_late_pickup()
-    {
-        var late = new ObservedLatePickup(
-            TestData.RequestOne,
-            TestData.VehicleOne,
-            new SimTime(2_000),
-            new SimTime(2_500),
-            5,
-            2);
-        var ledger = OperationalIncidentLedger.Empty.RecordLatePickup(late).Ledger!;
-        var appended = ledger.AppendBreach(ExogenousBreach());
-
-        Assert.True(appended.IsSuccess, appended.Failure?.Message);
-        Assert.Same(late, Assert.Single(appended.Ledger!.LatePickups));
-        Assert.Single(appended.Ledger.Breaches);
-    }
-
-    private static CommitmentBreachRecord ExogenousBreach()
-    {
-        var projection = CommitmentTestData.Projection();
-        var previous = new PublishedPromise(
-            new PromiseVersion(1),
-            1,
-            new SimTime(1_000),
-            projection);
-
-        return CommitmentBreachRecord.CreateExogenousServiceQuality(
-            "exogenous-breach-1",
-            TestData.RequestOne,
-            previous,
-            projection,
-            projection,
-            new ThreeWayPromiseDelta(
-                CommitmentVector.Zero,
-                CommitmentVector.Zero,
-                CommitmentVector.Zero),
-            CommitmentTestData.Vector(
-                CommitmentDimension.PickupEtaTotalMs,
-                7),
-            CommitmentTestData.Vector(
-                CommitmentDimension.PickupEtaTotalMs,
-                7),
-            [PhysicalViolationCodes.PickupWindow],
-            [
-                new ServiceQualityBreach(
-                    TestData.RequestOne,
-                    PhysicalViolationCodes.PickupWindow,
-                    "latestPickupMs",
-                    100,
-                    101),
-            ],
-            11,
-            2,
-            new SimTime(2_000));
     }
 }

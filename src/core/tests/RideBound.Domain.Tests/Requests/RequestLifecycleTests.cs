@@ -88,6 +88,40 @@ public sealed class RequestLifecycleTests
         Assert.Equal(TestData.VehicleOne, request.AssignedVehicleId);
     }
 
+    [Theory]
+    [InlineData(999)]
+    public void Boarding_outside_the_pickup_window_is_rejected(long pickupTimeMs)
+    {
+        var request = InState(RequestLifecycle.WaitingPickup);
+
+        var result = request.Board(
+            TestData.VehicleOne,
+            new SimTime(pickupTimeMs));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(
+            RequestFailureCodes.PickupTimeOutsideWindow,
+            result.Failure?.Code);
+        Assert.Equal(RequestLifecycle.WaitingPickup, request.Lifecycle);
+    }
+
+    [Fact]
+    public void A_late_boarding_is_accepted_and_keeps_the_window()
+    {
+        var request = InState(RequestLifecycle.WaitingPickup);
+
+        var late = request.Board(TestData.VehicleOne, new SimTime(2001));
+        var early = request.Board(TestData.VehicleOne, new SimTime(999));
+
+        Assert.True(late.IsSuccess, late.Failure?.Message);
+        Assert.Equal(RequestLifecycle.Onboard, late.Value!.Lifecycle);
+        Assert.Equal(new SimTime(2001), late.Value.ActualPickupTime);
+        Assert.Equal(request.EarliestPickup, late.Value.EarliestPickup);
+        Assert.Equal(request.LatestPickup, late.Value.LatestPickup);
+        Assert.False(early.IsSuccess);
+        Assert.Equal(RequestFailureCodes.PickupTimeOutsideWindow, early.Failure?.Code);
+    }
+
     [Fact]
     public void Accepted_request_can_never_transition_to_rejected()
     {

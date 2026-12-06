@@ -1,4 +1,3 @@
-using System.Text.Json;
 using RideBound.Application.Commitments;
 using RideBound.Application.Promises;
 using RideBound.Application.Scheduling;
@@ -9,11 +8,17 @@ using RideBound.Domain.Common;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
 using RideBound.Domain.Runs;
+using RideBound.Domain.Validation;
 using RideBound.Domain.Vehicles;
-using RideBound.Runner.Online;
+using RideBound.Runner.StateAudit;
 
 namespace RideBound.Runner.Tests.Online;
 
+/// <summary>
+/// A state in which one waiting rider was moved (G2) checkpoints exactly: the Runner's canonical writer and the
+/// reference path give the same bytes, with the rider on the receiver, both accepted sets and the switch-count revision
+/// in its ledger.
+/// </summary>
 public sealed class WaitingRiderRelocationCheckpointTests
 {
     private static readonly RequestId Rider = new("request-1");
@@ -23,32 +28,28 @@ public sealed class WaitingRiderRelocationCheckpointTests
     private static readonly NodeId DropNode = new("drop-node");
 
     [Fact]
-    public void Checkpoint_records_the_receiver_and_switch_budget_after_relocation()
+    public void A_state_after_a_move_is_written_alike_by_both_state_paths()
     {
         var moved = MovedState();
-        using var document = JsonDocument.Parse(OnlineStateCanonicalizer.Canonicalize(moved));
-        var state = document.RootElement;
 
-        var rider = Assert.Single(state.GetProperty("requests").EnumerateArray());
-        Assert.Equal(Rider.Value, rider.GetProperty("requestId").GetString());
-        Assert.Equal("waitingPickup", rider.GetProperty("lifecycle").GetString());
-        Assert.Equal(Receiver.Value, rider.GetProperty("assignedVehicleId").GetString());
-
-        var vehicles = state.GetProperty("vehicles").EnumerateArray()
-            .ToDictionary(vehicle => vehicle.GetProperty("vehicleId").GetString()!);
-        Assert.Empty(vehicles[Donor.Value].GetProperty("acceptedRequestIds").EnumerateArray());
-        Assert.Equal(Rider.Value,
-            Assert.Single(vehicles[Receiver.Value].GetProperty("acceptedRequestIds").EnumerateArray()).GetString());
-
-        var history = Assert.Single(state.GetProperty("commitmentLedger").EnumerateArray());
-        var revision = Assert.Single(history.GetProperty("entries").EnumerateArray(),
-            entry => entry.GetProperty("kind").GetString() == "revision");
-        Assert.Equal(Receiver.Value, revision.GetProperty("publishedPromise").GetProperty("projection")
-            .GetProperty("vehicleId").GetString());
-        Assert.Equal(Donor.Value, revision.GetProperty("exogenousProjection").GetProperty("vehicleId").GetString());
-        Assert.Equal(1, revision.GetProperty("budgetAfter").GetProperty("vehicleSwitchCount").GetInt64());
+        Assert.Equal(
+            OnlineStateReferenceCanonicalizer.CanonicalizeReference(moved),
+            OnlineStateCanonicalWriter.Write(moved, null).ToArray());
+        var run = moved.Run;
+        Assert.Equal(Receiver, run.Requests[Rider].AssignedVehicleId);
+        Assert.Equal(RequestLifecycle.WaitingPickup, run.Requests[Rider].Lifecycle);
+        Assert.Empty(run.Vehicles[Donor].AcceptedRequestIds);
+        Assert.Equal([Rider], run.Vehicles[Receiver].AcceptedRequestIds);
+        var current = moved.Commitments.Histories[Rider].Current;
+        Assert.Equal(Receiver, current.PublishedPromise.Projection.VehicleId);
+        Assert.Equal(Donor, current.ExogenousProjection.VehicleId);
+        Assert.Equal(1, current.BudgetAfter.VehicleSwitchCount);
     }
 
+    /// <summary>
+    /// The validated state of one decision that moves the waiting rider from vehicle-1 to vehicle-2 (both idle at the
+    /// pickup node), under a policy with waiting-rider relocation and the pickup ratchet.
+    /// </summary>
     private static OnlineState MovedState()
     {
         var request = RideRequest.CreatePending(

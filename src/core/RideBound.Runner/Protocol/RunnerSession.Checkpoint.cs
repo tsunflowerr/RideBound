@@ -2,11 +2,11 @@ using System.Text.Json;
 using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
-using RideBound.Runner.Online;
 using RideBound.Runner.StateAudit;
 
 namespace RideBound.Runner.Protocol;
 
+// The checkpoint message.
 public sealed partial class RunnerSession
 {
     private RunnerSessionResult ProcessCheckpoint(ProtocolEnvelope envelope)
@@ -19,7 +19,7 @@ public sealed partial class RunnerSession
             return Error(
                 "INVALID_SESSION_STATE",
                 ProtocolFailureDisposition.RejectMessage,
-                "checkpoint requires an initialized online session without a pending decision.",
+                "checkpoint requires an initialized online session with no pending decision.",
                 envelope);
         }
 
@@ -32,35 +32,49 @@ public sealed partial class RunnerSession
                 envelope);
         }
 
-        var committed = _onlineCoordinator.CommittedState;
-        var canonical = _canonicalCache.State(committed);
-        if (CheckpointStateHash(committed, canonical) != _stateHash)
+        var committed = CanonicalOf(_onlineCoordinator.CommittedState);
+
+        // The checkpoint re-derives the committed state's bytes without any cache: a stale
+        // fragment (an entity mutated in place) fails the session instead of passing silently.
+        if (!OnlineStateCanonicalWriter.Write(_onlineCoordinator.CommittedState, null)
+                .ContentEquals(committed))
         {
             return Error(
                 "INTERNAL_ERROR",
                 ProtocolFailureDisposition.FailSession,
-                "Committed state does not match the acknowledged hash.",
+                "Cached canonical state differs from its full recomputation.",
                 envelope);
         }
 
-        using var emptyState = JsonDocument.Parse("{}");
+        // The response is the canonical envelope line of the full checkpoint, built
+        // around the cached canonical state instead of from copies of it. The shell is the same
+        // checkpoint with an empty online state; its canonical line is split at that empty
+        // object and the state's own canonical bytes are written there. Canonical JSON writes an
+        // object member's value in place, so the line equals the canonical line of the full
+        // envelope, and the hash streams the same canonical content.
+        using var emptyState = JsonDocument.Parse("{}"u8.ToArray());
         var shell = new CheckpointContent(
-            _manifestHash, _stateHash, _previousDecisionHash,
-            _appliedEpoch, _nextEventSequence, _simulationTimeMilliseconds, emptyState.RootElement);
-        var hash = CheckpointPayloadCodec.CalculateHash(shell, canonical.Parts);
-        var canonicalShell = CanonicalJson.Serialize(CreateEnvelope(
-            "checkpoint", CheckpointPayloadCodec.EncodeShell(hash, shell), envelope.RunId, envelope.ScenarioId));
-        var (before, after) = CheckpointPayloadCodec.SplitAtEmptyOnlineState(canonicalShell);
+            _manifestHash,
+            _stateHash,
+            _previousDecisionHash,
+            _appliedEpoch,
+            _nextEventSequence,
+            _simulationTimeMilliseconds,
+            emptyState.RootElement.Clone());
+        var stateParts = committed.Parts
+            .Select(part => (ReadOnlyMemory<byte>)part.AsMemory())
+            .ToArray();
+        var hash = CheckpointPayloadCodec.CalculateHash(shell, stateParts);
+        var line = CanonicalJson.Serialize(
+            CreateEnvelope(
+                "checkpoint",
+                CheckpointPayloadCodec.EncodeShell(hash, shell),
+                envelope.RunId,
+                envelope.ScenarioId));
+        var (before, after) = CheckpointPayloadCodec.SplitAtEmptyOnlineState(line);
 
-        return RunnerSessionResult.FromStreamed(new StreamedResponse(
-            [before, .. canonical.Parts, after]));
+        return new RunnerSessionResult(
+            new StreamedResponse(
+                [before, .. stateParts, after]));
     }
-
-    private Sha256Hex CheckpointStateHash(OnlineState state, CanonicalSegments canonical) =>
-        (_c1Configuration is not null, state.Run.AppliedEpoch) switch
-        {
-            (true, _) => CalculateOnlineStateIdentityHash(state),
-            (_, 0) => _stateHash,
-            _ => OnlineStateCanonicalizer.HashV1(canonical),
-        };
 }

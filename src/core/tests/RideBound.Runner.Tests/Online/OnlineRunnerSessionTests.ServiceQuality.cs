@@ -18,7 +18,7 @@ public sealed partial class OnlineRunnerSessionTests
         _ = BootstrapForServiceQuality(session);
         var initialPromise = ConfirmServiceQualityBooking(session);
         var before = ReadCheckpoint(session);
-        Assert.False(before.Content.OnlineState.TryGetProperty("incidentLedger", out _));
+        Assert.Equal(0, before.Content.OnlineState.GetProperty("incidentLedger").GetProperty("breaches").GetArrayLength());
 
         var shock = TrafficSnapshotBatch(3, 5, 1_200, 2, 1_200, toDrop: 1_100);
         var reduced = ReadDecision(session, shock);
@@ -37,7 +37,6 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.Equal(reduced.Decision.StateAfterHash, checkpoint.Content.StateHash);
         Assert.Equal(reduced.Decision.DecisionHash, checkpoint.Content.PreviousDecisionHash);
         var incidents = checkpoint.Content.OnlineState.GetProperty("incidentLedger");
-        Assert.Empty(incidents.GetProperty("incidents").EnumerateArray());
         var breach = Assert.Single(incidents.GetProperty("breaches").EnumerateArray());
         Assert.Equal("exogenousServiceQuality", breach.GetProperty("kind").GetString());
         Assert.Equal("r-1", breach.GetProperty("requestId").GetString());
@@ -79,8 +78,8 @@ public sealed partial class OnlineRunnerSessionTests
         Assert.DoesNotContain(decision.Actions, action => IsAction(action, "promisePublished"));
         AcknowledgeServiceQualityDecision(session, decision, 2, 1_200);
         var state = ReadCheckpoint(session).Content.OnlineState;
-        Assert.False(state.TryGetProperty("commitmentLedger", out _));
-        Assert.False(state.TryGetProperty("incidentLedger", out _));
+        Assert.Equal(0, state.GetProperty("commitmentLedger").GetArrayLength());
+        Assert.Equal(0, state.GetProperty("incidentLedger").GetProperty("breaches").GetArrayLength());
     }
 
     [Theory]

@@ -5,7 +5,14 @@ using RideBound.Contracts.Serialization;
 
 namespace RideBound.Runner.StateAudit;
 
-/// <summary>Writes canonical JSON v1 with unescaped ASCII keys in ordinal order.</summary>
+/// <summary>
+/// Writes canonical JSON v1 bytes directly (docs/06 section 10.1; CanonicalJson.cs).
+/// The output is byte-identical to <c>CanonicalJson.Canonicalize</c> applied to the same
+/// value: members are written in ordinal name order (enforced at run time), strings use
+/// exactly CanonicalJson.WriteJsonString escaping, integers use Utf8Formatter inside the
+/// canonical safe range, and null is rejected. Property names must be plain ASCII names
+/// that need no escaping.
+/// </summary>
 internal sealed class CanonicalBuffer
 {
     private byte[] _buffer;
@@ -20,9 +27,7 @@ internal sealed class CanonicalBuffer
 
     public byte[] Array => _buffer;
 
-    public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _length);
-
-    public void Boolean(bool value) => Raw(value ? "true"u8 : "false"u8);
+    public byte[] ToArray() => _buffer.AsSpan(0, _length).ToArray();
 
     public void Raw(ReadOnlySpan<byte> value)
     {
@@ -58,6 +63,8 @@ internal sealed class CanonicalBuffer
         _length += written;
     }
 
+    public void Boolean(bool value) => Raw(value ? "true"u8 : "false"u8);
+
     public void String(string? value)
     {
         if (value is null)
@@ -68,6 +75,8 @@ internal sealed class CanonicalBuffer
                 "Null is not permitted in canonical protocol JSON.");
         }
 
+        // Fast path: printable ASCII without '"' or '\' is copied byte for byte, which is
+        // exactly what CanonicalJson.WriteJsonString emits for such a string.
         var plain = true;
 
         foreach (var character in value)
@@ -99,7 +108,7 @@ internal sealed class CanonicalBuffer
         Byte((byte)'"');
     }
 
-    // Match CanonicalJson Unicode validation and escaping.
+    // Mirrors CanonicalJson.EnsureValidUnicode + CanonicalJson.WriteJsonString (CanonicalJson.cs:203-303).
     private void WriteEscaped(string value)
     {
         for (var index = 0; index < value.Length; index++)
@@ -186,17 +195,21 @@ internal sealed class CanonicalBuffer
 
     private void Ensure(int additional)
     {
-        var required = checked(_length + additional);
-        if (required <= _buffer.Length)
+        if (_length + additional <= _buffer.Length)
         {
             return;
         }
 
-        var size = Math.Max((int)Math.Min((long)_buffer.Length * 2, System.Array.MaxLength), required);
+        var size = Math.Max(_buffer.Length * 2, _length + additional);
         System.Array.Resize(ref _buffer, size);
     }
 }
 
+/// <summary>
+/// Writes one canonical object: members must be added in strictly increasing ordinal
+/// name order (the order CanonicalJson.WriteObject sorts to); a wrong order throws, so a
+/// coding error can never silently produce non-canonical bytes.
+/// </summary>
 internal ref struct CanonicalObject
 {
     private readonly CanonicalBuffer _buffer;

@@ -1,50 +1,124 @@
 namespace RideBound.Runner.StateAudit;
 
-internal sealed class CanonicalSegments(IReadOnlyList<ReadOnlyMemory<byte>> parts, long length)
+/// <summary>
+/// The canonical bytes of one value as an ordered list of immutable byte ranges.
+/// Cached fragments are shared by reference, so building the list costs O(number of
+/// fragments), not O(bytes); hashing or copying the list visits every byte once.
+/// </summary>
+public sealed class CanonicalSegments
 {
-    public IReadOnlyList<ReadOnlyMemory<byte>> Parts { get; } = parts;
-    public long Length { get; } = length;
+    private readonly List<ArraySegment<byte>> _parts;
+
+    internal CanonicalSegments(List<ArraySegment<byte>> parts, long length)
+    {
+        _parts = parts;
+        Length = length;
+    }
+
+    public long Length { get; }
+
+    public IReadOnlyList<ArraySegment<byte>> Parts => _parts;
+
+    public void CopyTo(Span<byte> destination)
+    {
+        var offset = 0;
+
+        foreach (var part in _parts)
+        {
+            part.AsSpan().CopyTo(destination[offset..]);
+            offset += part.Count;
+        }
+    }
 
     public byte[] ToArray()
     {
         var result = GC.AllocateUninitializedArray<byte>(checked((int)Length));
-        var offset = 0;
+        CopyTo(result);
+        return result;
+    }
 
-        foreach (var part in Parts)
+    /// <summary>Compares the bytes of two segment lists without joining either.</summary>
+    public bool ContentEquals(CanonicalSegments other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        if (other.Length != Length)
         {
-            part.Span.CopyTo(result.AsSpan(offset));
-            offset += part.Length;
+            return false;
         }
 
-        return result;
+        var otherPart = 0;
+        var otherOffset = 0;
+
+        foreach (var part in _parts)
+        {
+            var remaining = part.AsSpan();
+
+            while (!remaining.IsEmpty)
+            {
+                var available = other._parts[otherPart].AsSpan(otherOffset);
+
+                if (available.IsEmpty)
+                {
+                    otherPart++;
+                    otherOffset = 0;
+                    continue;
+                }
+
+                var count = Math.Min(remaining.Length, available.Length);
+
+                if (!remaining[..count].SequenceEqual(available[..count]))
+                {
+                    return false;
+                }
+
+                remaining = remaining[count..];
+                otherOffset += count;
+            }
+        }
+
+        return true;
     }
 }
 
-// Resolve structural ranges only after the byte buffer stops growing.
+/// <summary>
+/// Collects glue bytes and cached fragments in output order. Glue is written into one
+/// growable buffer; the glue ranges are turned into segments only when the build ends,
+/// after the buffer can no longer move.
+/// </summary>
 internal sealed class CanonicalSegmentBuilder
 {
-    private readonly List<(ReadOnlyMemory<byte> Fragment, int Offset, int GlueLength)> _pending = [];
+    private readonly List<(byte[]? Fragment, int Start, int Length)> _pending = [];
     private int _glueStart;
     private long _length;
 
-    public CanonicalBuffer Glue { get; } = new();
+    public CanonicalSegmentBuilder(int glueCapacity = 4096)
+    {
+        Glue = new CanonicalBuffer(glueCapacity);
+    }
 
-    public void Fragment(ReadOnlyMemory<byte> fragment)
+    public CanonicalBuffer Glue { get; }
+
+    public void Fragment(byte[] fragment)
     {
         FlushGlue();
-        _pending.Add((fragment, 0, 0));
-        _length += fragment.Length;
+
+        if (fragment.Length != 0)
+        {
+            _pending.Add((fragment, 0, fragment.Length));
+            _length += fragment.Length;
+        }
     }
 
     public CanonicalSegments Build()
     {
         FlushGlue();
         var glue = Glue.Array;
-        var parts = new ReadOnlyMemory<byte>[_pending.Count];
-        for (var index = 0; index < parts.Length; index++)
+        var parts = new List<ArraySegment<byte>>(_pending.Count);
+
+        foreach (var (fragment, start, length) in _pending)
         {
-            var (fragment, offset, glueLength) = _pending[index];
-            parts[index] = glueLength == 0 ? fragment : glue.AsMemory(offset, glueLength);
+            parts.Add(new ArraySegment<byte>(fragment ?? glue, start, length));
         }
 
         return new CanonicalSegments(parts, _length);
@@ -52,12 +126,13 @@ internal sealed class CanonicalSegmentBuilder
 
     private void FlushGlue()
     {
-        var length = Glue.Length - _glueStart;
-        if (length > 0)
+        var end = Glue.Length;
+
+        if (end > _glueStart)
         {
-            _pending.Add((default, _glueStart, length));
-            _length += length;
-            _glueStart = Glue.Length;
+            _pending.Add((null, _glueStart, end - _glueStart));
+            _length += end - _glueStart;
+            _glueStart = end;
         }
     }
 }

@@ -6,7 +6,9 @@ using RideBound.Application.Events;
 using RideBound.Application.Optimization;
 using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
-using RideBound.Runner.Online;
+using RideBound.Contracts.Serialization;
+using RideBound.Domain.Validation;
+using RideBound.Runner.Mapping;
 
 namespace RideBound.Runner.Protocol;
 
@@ -33,6 +35,7 @@ public sealed partial class RunnerSession
                 mapped.Witness!.Message);
         }
 
+        var beforeEventState = _onlineCoordinator.CommittedState;
         var batch = WithPlanningForecast(mapped.Batch!);
         if (_c1Configuration is { } c1)
         {
@@ -60,7 +63,7 @@ public sealed partial class RunnerSession
 
         var reducedState = reduced.ProposedState!;
         var (decision, proposedState, publications, failure) = DecideOnline(
-            _onlineCoordinator.CommittedState, reducedState, batch.Events[^1].EventSequence);
+            beforeEventState, reducedState, batch.Events[^1].EventSequence);
         if (failure is not null)
         {
             _onlineCoordinator.DiscardPendingProposal();
@@ -80,7 +83,7 @@ public sealed partial class RunnerSession
                 staged.Witness!.Message);
         }
 
-        var actions = OnlineDecisionActionMapper.Map(decision!)
+        var actions = OnlineDecisionActionMapper.Map(decision!, beforeEventState)
             .Concat(OnlineDecisionActionMapper.MapPublications(publications))
             .ToArray();
         var reasonCode = decision!.RequestActions.Any(
@@ -95,9 +98,8 @@ public sealed partial class RunnerSession
                 SolverStatus.Completed,
             _ => SolverStatus.NotRun,
         };
-        var stateAfterHash = _c1Configuration is not null
-            ? CalculateOnlineStateIdentityHash(proposedState!)
-            : OnlineStateCanonicalizer.HashV1(_canonicalCache.State(proposedState!));
+        // The staged state is identified, not hashed.
+        var stateAfterHash = CalculateOnlineStateIdentityHash(proposedState!);
         var certificate = _c1Configuration is null
             ? null
             : new CertificateShell(
@@ -115,6 +117,18 @@ public sealed partial class RunnerSession
                     []));
         return OnlineDecisionBuildResult.Success(
             stateAfterHash, reasonCode, actions, solverStatus, certificate);
+    }
+
+    private static Sha256Hex CalculateOnlineStateIdentityHash(OnlineState state)
+    {
+        if (!EpochId.TryCreate(state.Run.AppliedEpoch, out var epoch)
+            || !EventSequence.TryCreate(state.NextEventSequence, out var sequence)
+            || !SimulationTimeMilliseconds.TryCreate(state.Run.SimulationTime.Milliseconds, out var time))
+        {
+            throw new InvalidOperationException("The online state has an invalid protocol identity.");
+        }
+
+        return ProtocolHash.CalculateStateIdentityHash(epoch, sequence, time);
     }
 
     private (DispatchDecision? Decision, OnlineState? State, IReadOnlyList<PromisePublication> Publications,

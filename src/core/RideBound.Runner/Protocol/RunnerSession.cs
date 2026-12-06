@@ -8,7 +8,8 @@ using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
 using RideBound.Runner.Configuration;
-using RideBound.Runner.Online;
+using RideBound.Runner.Mapping;
+using RideBound.Runner.StateAudit;
 using RideBound.Solvers.OrTools;
 
 namespace RideBound.Runner.Protocol;
@@ -33,10 +34,17 @@ public sealed record RunnerSessionResult(
     ProtocolEnvelope? Response,
     bool ShouldTerminate = false)
 {
-    public StreamedResponse? Streamed { get; private init; }
+    public RunnerSessionResult(StreamedResponse streamed)
+        : this((ProtocolEnvelope?)null)
+    {
+        Streamed = streamed;
+    }
 
-    internal static RunnerSessionResult FromStreamed(StreamedResponse response) =>
-        new((ProtocolEnvelope?)null) { Streamed = response };
+    /// <summary>
+    /// Set when the response is written part by part (the checkpoint);
+    /// <see cref="Response"/> is then null.
+    /// </summary>
+    public StreamedResponse? Streamed { get; }
 }
 
 public sealed partial class RunnerSession
@@ -60,6 +68,9 @@ public sealed partial class RunnerSession
     private Sha256Hex _stateHash = ProtocolHash.ZeroHash;
     private Sha256Hex _previousDecisionHash = ProtocolHash.ZeroHash;
     private EventReductionCoordinator? _onlineCoordinator;
+    private readonly OnlineStateCanonicalCache _canonicalCache = new();
+
+    private CanonicalStateBytes? _committedCanonical;
 
     public RunnerSession(
         CapabilityRequirementProfile requirements,

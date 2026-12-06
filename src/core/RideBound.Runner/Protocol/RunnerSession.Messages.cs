@@ -126,6 +126,9 @@ public sealed partial class RunnerSession
                     _identity.Manifest.TravelTimeSnapshotHash.Value));
         }
 
+        // Light audit: the state hash stays the identity hash computed above.
+        _committedCanonical = null;
+
         Status = RunnerSessionStatus.Initialized;
 
         var initialized = new InitializedPayload(
@@ -383,6 +386,9 @@ public sealed partial class RunnerSession
             }
         }
 
+        // The committed state changed; its canonical bytes are written when a checkpoint asks for them.
+        _committedCanonical = null;
+
         _appliedEpoch = _pending.Epoch;
         _nextEventSequence = _pending.NextEventSequence;
         _simulationTimeMilliseconds = _pending.SimulationTimeMilliseconds;
@@ -390,6 +396,6 @@ public sealed partial class RunnerSession
         _previousDecisionHash = _pending.DecisionHash;
         _pending = null;
         Status = RunnerSessionStatus.Initialized;
-        return new RunnerSessionResult(null);
+        return new RunnerSessionResult((ProtocolEnvelope?)null);
     }
 }

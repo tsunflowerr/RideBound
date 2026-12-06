@@ -5,44 +5,54 @@ using RideBound.Runner.StateAudit;
 
 namespace RideBound.Runner.Protocol;
 
+// The canonical bytes of a state and the inputs of the state and decision hashes.
 public sealed partial class RunnerSession
 {
-    private static readonly byte[] EventBatchMember = "{\"eventBatch\":"u8.ToArray();
-    private static readonly byte[] OnlineStateMember = ",\"onlineStateBefore\":"u8.ToArray();
-    private static readonly byte[] StateIdentityMember = ",\"stateIdentityBefore\":"u8.ToArray();
-    private static readonly byte[] InputEnd = "}"u8.ToArray();
-
-    private readonly OnlineStateCanonicalCache _canonicalCache = new();
-
-    private IReadOnlyList<ReadOnlyMemory<byte>> CreateCanonicalInputParts(byte[] canonicalBatch)
+    /// <summary>
+    /// The canonicalInputState of the light decision hash as ordered byte ranges: the canonical form of the
+    /// object {eventBatch, stateIdentityBefore}, built from its parts without parsing
+    /// them again. Canonical JSON v1 is compositional (CanonicalJson.WriteObject: an object is its members
+    /// sorted by ordinal name, each value canonicalized on its own), so the bytes are '{"eventBatch":' +
+    /// canonical(batch envelope) + ',"stateIdentityBefore":' + canonical(identity) + '}'.
+    /// </summary>
+    private IReadOnlyList<ReadOnlyMemory<byte>> CreateCanonicalInputParts(
+        byte[] canonicalBatch)
     {
+        var parts = new List<ReadOnlyMemory<byte>>
+        {
+            "{\"eventBatch\":"u8.ToArray(),
+            canonicalBatch,
+        };
+
         var identity = new CanonicalBuffer(160);
+        identity.Raw(",\"stateIdentityBefore\":"u8);
         var item = new CanonicalObject(identity);
         item.Member("epochId"u8).Integer(_appliedEpoch);
         item.Member("nextEventSeq"u8).Integer(_nextEventSequence);
         item.Member("simTimeMs"u8).Integer(_simulationTimeMilliseconds);
         item.Member("stateHash"u8).String(_stateHash.Value);
         item.End();
-
-        return _c1Configuration is null && _onlineCoordinator is { } coordinator
-            ?
-            [
-                EventBatchMember, canonicalBatch,
-                OnlineStateMember, .. _canonicalCache.State(coordinator.CommittedState).Parts,
-                StateIdentityMember, identity.WrittenMemory, InputEnd,
-            ]
-            : [EventBatchMember, canonicalBatch, StateIdentityMember, identity.WrittenMemory, InputEnd];
+        identity.Byte((byte)'}');
+        parts.Add(identity.ToArray());
+        return parts;
     }
 
-    private static Sha256Hex CalculateOnlineStateIdentityHash(OnlineState state)
+    /// <summary>
+    /// Canonical bytes of a state: reused when the state is the committed object
+    /// already written, otherwise built with the per-entity fragment cache.
+    /// </summary>
+    private CanonicalSegments CanonicalOf(OnlineState state)
     {
-        if (!EpochId.TryCreate(state.Run.AppliedEpoch, out var epoch)
-            || !EventSequence.TryCreate(state.NextEventSequence, out var sequence)
-            || !SimulationTimeMilliseconds.TryCreate(state.Run.SimulationTime.Milliseconds, out var time))
+        if (_committedCanonical is { } committed && ReferenceEquals(committed.State, state))
         {
-            throw new InvalidOperationException("The online state has an invalid protocol identity.");
+            return committed.Canonical;
         }
 
-        return ProtocolHash.CalculateStateIdentityHash(epoch, sequence, time);
+        return OnlineStateCanonicalWriter.Write(state, _canonicalCache);
     }
+
+    /// <summary>The canonical v1 bytes of one immutable state object.</summary>
+    private sealed record CanonicalStateBytes(
+        OnlineState State,
+        CanonicalSegments Canonical);
 }

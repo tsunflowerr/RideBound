@@ -1,20 +1,23 @@
 using System.Text.Json;
 using RideBound.Algorithms.Policies;
 using RideBound.Application.Commitments;
+using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
 using RideBound.Domain.Commitments;
 using RideBound.Domain.Routes;
 using ContractRouteStopKind = RideBound.Contracts.Protocol.RouteStopKind;
 using DomainRouteStopKind = RideBound.Domain.Routes.RouteStopKind;
 
-namespace RideBound.Runner.Online;
+namespace RideBound.Runner.Mapping;
 
 public static class OnlineDecisionActionMapper
 {
     public static IReadOnlyList<JsonElement> Map(
-        DispatchDecision decision)
+        DispatchDecision decision,
+        OnlineState stateBeforeEvents)
     {
         ArgumentNullException.ThrowIfNull(decision);
+        ArgumentNullException.ThrowIfNull(stateBeforeEvents);
         var actions = new List<JsonElement>();
 
         foreach (var action in decision.RequestActions.OrderBy(
@@ -25,7 +28,14 @@ public static class OnlineDecisionActionMapper
         }
 
         foreach (var plan in decision.VehiclePlans
-                     .Where(value => !value.Candidate.IsNoOp)
+                     .Where(
+                         value => !value.Candidate.IsNoOp
+                             || !stateBeforeEvents.Run.Vehicles.TryGetValue(
+                                 value.VehicleId,
+                                 out var priorVehicle)
+                             || !RoutesEqual(
+                                 priorVehicle.Route,
+                                 value.Candidate.Route))
                      .OrderBy(
                          value => value.VehicleId.Value,
                          StringComparer.Ordinal))
@@ -42,6 +52,12 @@ public static class OnlineDecisionActionMapper
 
         return actions.AsReadOnly();
     }
+
+    private static bool RoutesEqual(RoutePlan left, RoutePlan right) =>
+        left.Version == right.Version
+        && left.ExecutedStopCount == right.ExecutedStopCount
+        && left.FrozenPrefix.SequenceEqual(right.FrozenPrefix)
+        && left.MutableSuffix.SequenceEqual(right.MutableSuffix);
 
     public static IReadOnlyList<JsonElement> MapPublications(
         IEnumerable<PromisePublication> publications)
@@ -74,7 +90,7 @@ public static class OnlineDecisionActionMapper
             MapVector(entry.BudgetAfter));
     }
 
-    internal static PromiseProjectionContract MapPromise(
+    private static PromiseProjectionContract MapPromise(
         PromiseProjection promise) =>
         new(
             promise.RequestId.Value,
@@ -100,7 +116,7 @@ public static class OnlineDecisionActionMapper
                         _ => throw new ArgumentOutOfRangeException(nameof(token)),
                     })).ToArray());
 
-    internal static CommitmentVectorContract MapVector(CommitmentVector value) =>
+    private static CommitmentVectorContract MapVector(CommitmentVector value) =>
         new(
             value.PickupEtaTotalMs,
             value.DropEtaTotalMs,

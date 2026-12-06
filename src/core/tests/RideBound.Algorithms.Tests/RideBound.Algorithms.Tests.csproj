@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Shareability\shareability-golden-toy.json"
+                      LogicalName="RideBound.Algorithms.Tests.Shareability.shareability-golden-toy.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\RideBound.Algorithms\RideBound.Algorithms.csproj" />
     <ProjectReference Include="..\..\RideBound.Application\RideBound.Application.csproj" />
     <ProjectReference Include="..\..\RideBound.Domain\RideBound.Domain.csproj" />

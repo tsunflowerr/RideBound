@@ -11,7 +11,13 @@ using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Shareability;
 
-/// <summary>Checks a four-node score against an independent context and the ebca912 goldens.</summary>
+/// <summary>
+/// Direct test of <see cref="ShadowAllocator.Allocate"/> (the Runner calls it after every
+/// decision that opens first promises). Tiny 4-node network and cell inputs of the final-config goldens. Vehicle
+/// v-1 serves r-1 (promised earlier, n-1 -> n-3) and r-2 (first promise in this decision, n-1 -> n-2) on the route
+/// p1, p2, d2, d1. The test rebuilds the score context from the documented rules and scores it with
+/// <see cref="ShareabilityScorer"/> itself; the score values are the ones recorded at commit ebca912.
+/// </summary>
 public sealed class ShadowAllocatorAllocateTests
 {
     private const long Now = 890_000;
@@ -122,6 +128,7 @@ public sealed class ShadowAllocatorAllocateTests
             NetworkNodes: Enumerable.Range(0, count).ToDictionary(index => Nodes[index].Value, index => index));
     }
 
+    /// <summary>The staged state after the decision that opened r-2's first promise.</summary>
     private static (OnlineState State, PromiseProjection FirstPromise) State(
         ShadowAllocationClass coRiderClass,
         bool onEdge)
@@ -164,6 +171,7 @@ public sealed class ShadowAllocatorAllocateTests
         return (new OnlineState(run, travel, 3, travel.SnapshotHash, ledger), firstPromise);
     }
 
+    /// <summary>The documented context (ShadowAllocator summary), built without the allocator.</summary>
     private static ShareabilityContext Context(
         OnlineState state,
         PromiseProjection firstPromise,
@@ -175,7 +183,9 @@ public sealed class ShadowAllocatorAllocateTests
         var times = new RouteScheduleProjector()
             .Project(state.Run, vehicle, vehicle.Route, state.TravelTimes!, now)
             .Schedule!.Stops.Select(stop => (double)stop.ServiceStartTime.Milliseconds).ToArray();
-        // Promised pickup headroom is zero. The earlier drop uses its remaining allowance.
+        // Pickups of promised riders have no headroom; the opened rider's drop has its physical headroom; the
+        // earlier rider's drop is capped by its remaining allowance (0 when guaranteed, slack * 1000 permille
+        // when allowed, minus the 0 ms it has spent).
         var allowance = coRiderClass == ShadowAllocationClass.Guaranteed
             ? 0
             : CommitmentPolicy.SlackProportionalLimit(firstPromise, new Duration(MaxRide), 1000);
@@ -218,6 +228,7 @@ public sealed class ShadowAllocatorAllocateTests
             Oracle: false);
     }
 
+    // The rest of the 3,000 ms edge n-0 -> n-1 at 400 permille, rounded up: 1,800 ms.
     private static long RemainingOfEdge() => 1_800;
 
     private static TravelTimeSnapshot Travel()

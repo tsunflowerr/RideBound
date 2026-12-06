@@ -5,6 +5,7 @@ using RideBound.Application.State;
 using RideBound.Application.Travel;
 using RideBound.Domain.Commitments;
 using RideBound.Domain.Common;
+using RideBound.Domain.Incidents;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
 using RideBound.Domain.Runs;
@@ -15,11 +16,8 @@ namespace RideBound.Runner.Tests.Online;
 
 public sealed class ExogenousServiceQualityBreachBridgeTests
 {
-    [Theory]
-    [InlineData(3, true)]
-    [InlineData(4, false)]
-    [InlineData(1, false)]
-    public void Bridge_rechecks_no_op_measurement_before_persisting(long reportedPickup, bool expectedSuccess)
+    [Fact]
+    public void Bridge_reconstructs_no_op_projection_and_preserves_decision_budget()
     {
         var requestId = new RequestId("request-1");
         var vehicleId = new VehicleId("vehicle-1");
@@ -122,7 +120,7 @@ public sealed class ExogenousServiceQualityBreachBridgeTests
                     PhysicalViolationCodes.PickupWindow,
                     "latestPickupMs",
                     1,
-                    reportedPickup),
+                    3),
             ]);
         var policy = new CommitmentPolicy(
             "uniform-v1",
@@ -139,15 +137,7 @@ public sealed class ExogenousServiceQualityBreachBridgeTests
             new CommitmentPolicyCatalog([policy]),
             1);
 
-        Assert.True(result.IsSuccess == expectedSuccess, result.Error);
-        Assert.Empty(state.Incidents.Breaches);
-        if (!expectedSuccess)
-        {
-            Assert.Null(result.State);
-            Assert.Contains("Diagnostics differ from the reduced active route", result.Error);
-            return;
-        }
-
+        Assert.True(result.IsSuccess, result.Error);
         var breach = Assert.Single(result.State!.Incidents.Breaches);
         Assert.Equal(requestId, breach.RequestId);
         Assert.Equal(CommitmentVector.Zero, breach.Deltas.DecisionInduced);

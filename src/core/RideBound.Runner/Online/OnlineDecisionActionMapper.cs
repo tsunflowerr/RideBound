@@ -12,7 +12,7 @@ namespace RideBound.Runner.Online;
 public static class OnlineDecisionActionMapper
 {
     public static IReadOnlyList<JsonElement> Map(
-        RollingCostDecision decision)
+        DispatchDecision decision)
     {
         ArgumentNullException.ThrowIfNull(decision);
         var actions = new List<JsonElement>();

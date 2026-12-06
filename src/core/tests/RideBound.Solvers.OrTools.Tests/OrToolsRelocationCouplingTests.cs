@@ -3,6 +3,10 @@ using RideBound.Domain.Common;
 
 namespace RideBound.Solvers.OrTools.Tests;
 
+/// <summary>
+/// G2 coupling in the real CP-SAT model: a rider's donor is selected exactly when one of its
+/// receivers is, and at most one rider moves. Levels: cost, then relocation-candidate-count.
+/// </summary>
 public sealed class OrToolsRelocationCouplingTests
 {
     private static readonly VehicleId V1 = new("vehicle-1");
@@ -14,6 +18,8 @@ public sealed class OrToolsRelocationCouplingTests
     [Fact]
     public void A_cheap_donor_alone_is_never_selected_and_a_cheaper_move_is()
     {
+        // Donor alone would cost 0 + 0; it is infeasible without its receiver. The move costs
+        // 0 + 110 < 220 + 0, so the pair is chosen.
         var problem = Problem(receiverCost: 110);
 
         var result = Solve(problem);
@@ -28,6 +34,7 @@ public sealed class OrToolsRelocationCouplingTests
     [Fact]
     public void A_dearer_move_and_an_equal_cost_move_keep_the_rider()
     {
+        // 0 + 300 > 220: keep. At 0 + 220 = 220 the relocation level prefers keeping (prefer-keep).
         Assert.Equal(["v1-noop", "v2-noop"], Solve(Problem(receiverCost: 300)).Solution!.SelectedOptionIds);
         var tie = Solve(Problem(receiverCost: 220));
         Assert.Equal(["v1-noop", "v2-noop"], tie.Solution!.SelectedOptionIds);
@@ -37,6 +44,8 @@ public sealed class OrToolsRelocationCouplingTests
     [Fact]
     public void At_most_one_rider_moves_even_when_two_moves_would_be_cheaper()
     {
+        // Two riders on vehicle-1 could each move to their own receiver; each move saves cost, but
+        // only one may happen. The cheaper single move wins.
         var levels = Levels();
         var problem = CandidateSelectionProblem.Create(
             [V1, V2, V3],

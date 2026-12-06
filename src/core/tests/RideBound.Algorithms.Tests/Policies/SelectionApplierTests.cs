@@ -6,10 +6,11 @@ using RideBound.Domain.Routes;
 
 namespace RideBound.Algorithms.Tests.Policies;
 
-public sealed class RollingCostPolicyTests
+public sealed class SelectionApplierTests
 {
-    private static readonly CandidateGenerationOptions ExactOptions =
-        new(10_000, 4);
+    // Limits these small states fit in (10,000 candidates, 4 new requests); each test checks that
+    // generation cut nothing.
+    private static readonly CandidateGenerationOptions Options = new(10_000, 4);
 
     [Fact]
     public void Lower_integer_operational_cost_wins_across_two_vehicles()
@@ -23,7 +24,7 @@ public sealed class RollingCostPolicyTests
             position: AlgorithmTestData.NodeThree);
         var state = AlgorithmTestData.CreateState([request], [near, far]);
 
-        var result = new RollingCostPolicy().Decide(state, ExactOptions);
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var accepted = Assert.Single(
@@ -47,7 +48,7 @@ public sealed class RollingCostPolicyTests
         var second = AlgorithmTestData.Vehicle(AlgorithmTestData.VehicleTwo);
         var state = AlgorithmTestData.CreateState([request], [second, first]);
         var generator = new InsertionCandidateGenerator();
-        var generated = generator.Generate(state, ExactOptions);
+        var generated = generator.Generate(state, Options);
         var sets = generated.VehicleCandidates!
             .OrderBy(value => value.VehicleId.Value, StringComparer.Ordinal)
             .ToArray();
@@ -67,7 +68,7 @@ public sealed class RollingCostPolicyTests
             ? AlgorithmTestData.VehicleOne
             : AlgorithmTestData.VehicleTwo;
 
-        var result = new RollingCostPolicy().Decide(state, ExactOptions);
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var selected = result.Decision!.VehiclePlans.Single(
@@ -86,7 +87,7 @@ public sealed class RollingCostPolicyTests
                 AlgorithmTestData.Vehicle(AlgorithmTestData.VehicleTwo),
             ]);
 
-        var result = new RollingCostPolicy().Decide(state, ExactOptions);
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         Assert.Equal(2, result.Decision!.VehiclePlans.Count);
@@ -106,7 +107,7 @@ public sealed class RollingCostPolicyTests
             [request],
             [AlgorithmTestData.Vehicle(capacity: 4)]);
 
-        var result = new RollingCostPolicy().Decide(state, ExactOptions);
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         var action = Assert.Single(result.Decision!.RequestActions);
@@ -116,6 +117,40 @@ public sealed class RollingCostPolicyTests
             RequestLifecycle.Rejected,
             result.Decision.ProposedState.Run.Requests[request.Id].Lifecycle);
         Assert.True(Assert.Single(result.Decision.VehiclePlans).Candidate.IsNoOp);
+    }
+
+    [Fact]
+    public void Mixed_prune_causes_use_the_generic_rejection_reason()
+    {
+        var request = AlgorithmTestData.PendingRequest(
+            latestPickup: 1_050,
+            partySize: 5);
+        var state = AlgorithmTestData.CreateState(
+            [request],
+            [
+                AlgorithmTestData.Vehicle(
+                    AlgorithmTestData.VehicleOne,
+                    capacity: 4,
+                    position: AlgorithmTestData.NodeOne),
+                AlgorithmTestData.Vehicle(
+                    AlgorithmTestData.VehicleTwo,
+                    capacity: 6,
+                    position: AlgorithmTestData.NodeThree),
+            ]);
+
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
+
+        Assert.True(result.IsSuccess, result.Witness?.Message);
+        var action = Assert.Single(result.Decision!.RequestActions);
+        Assert.Equal(RequestDecisionOutcome.Rejected, action.Outcome);
+        Assert.Equal(DispatchReasonCodes.NoFeasibleInsertion, action.ReasonCode);
+        var pruned = new InsertionCandidateGenerator().Generate(state, Options).VehicleCandidates!
+            .SelectMany(set => set.PrunedCandidates)
+            .ToArray();
+        Assert.Contains(pruned, value => value.Code == "CAPACITY");
+        Assert.Contains(
+            pruned,
+            value => value.Code == "PICKUP_WINDOW");
     }
 
     [Fact]
@@ -135,7 +170,7 @@ public sealed class RollingCostPolicyTests
             [first, second],
             [AlgorithmTestData.Vehicle()]);
 
-        var result = new RollingCostPolicy().Decide(state, ExactOptions);
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         Assert.Single(
@@ -199,7 +234,7 @@ public sealed class RollingCostPolicyTests
             travel.SnapshotHash,
             RideBound.Domain.Commitments.CommitmentLedger.Empty);
 
-        var result = new RollingCostPolicy().Decide(state, ExactOptions);
+        var result = new ReferenceSelectionPolicy().Decide(state, Options);
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
         Assert.Equal(

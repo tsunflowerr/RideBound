@@ -59,15 +59,15 @@ public sealed partial class RunnerSession
         }
 
         var reducedState = reduced.ProposedState!;
-        var (decision, proposedState, publications, witness) = DecideOnline(
+        var (decision, proposedState, publications, failure) = DecideOnline(
             _onlineCoordinator.CommittedState, reducedState, batch.Events[^1].EventSequence);
-        if (witness is not null)
+        if (failure is not null)
         {
             _onlineCoordinator.DiscardPendingProposal();
             return OnlineDecisionBuildResult.Fail(
                 "INTERNAL_ERROR",
                 ProtocolFailureDisposition.FailSession,
-                witness.Message);
+                failure);
         }
 
         var staged = _onlineCoordinator.StageDecisionState(reducedState, proposedState!);
@@ -117,22 +117,18 @@ public sealed partial class RunnerSession
             stateAfterHash, reasonCode, actions, solverStatus, certificate);
     }
 
-    private (RollingCostDecision? Decision, OnlineState? State, IReadOnlyList<PromisePublication> Publications,
-        RollingCostWitness? Witness) DecideOnline(OnlineState before, OnlineState reduced, long sourceEventSequence)
+    private (DispatchDecision? Decision, OnlineState? State, IReadOnlyList<PromisePublication> Publications,
+        string? Failure) DecideOnline(OnlineState before, OnlineState reduced, long sourceEventSequence)
     {
-        if (_c1Configuration is { } configuration)
+        if (_c1Configuration is not { } configuration)
         {
-            var context = new CommitmentMechanismContext(
-                before, reduced, configuration, _manifestHash.Value, sourceEventSequence);
-            var result = _commitmentDispatch!.Run(context, _candidateOptions, configuration.Solver);
-            return (result.Decision, result.StateToStage, result.Publications, result.Witness);
+            return (null, null, [], "Online dispatch requires a commitment configuration.");
         }
 
-        var rollingCost = _solverConfiguration is null
-            ? _rollingCostPolicy.Decide(reduced, _candidateOptions)
-            : _rollingCostPolicy.DecideWithSolver(
-                reduced, _candidateOptions, _solver!, _solverConfiguration.ExecutionBudget);
-        return (rollingCost.Decision, rollingCost.Decision?.ProposedState, [], rollingCost.Witness);
+        var context = new CommitmentMechanismContext(
+            before, reduced, configuration, _manifestHash.Value, sourceEventSequence);
+        var result = _commitmentDispatch!.Run(context, _candidateOptions, configuration.Solver);
+        return (result.Decision, result.StateToStage, result.Publications ?? [], result.FailureMessage);
     }
 
     private InternalEventBatch WithPlanningForecast(InternalEventBatch batch)

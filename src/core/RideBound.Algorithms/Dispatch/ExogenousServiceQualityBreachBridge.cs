@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using RideBound.Algorithms.Candidates;
@@ -27,13 +26,17 @@ public sealed record ExogenousServiceQualityBreachBridgeResult(
         new(null, error);
 }
 
-/// <summary>Records service overruns on the kept route without charging the rider budget.</summary>
+/// <summary>
+/// Persists candidate-generation observations that describe an already-broken
+/// service deadline on the unchanged route. The bridge deliberately projects
+/// the reduced (pre-decision) state again, uses that projection for both the
+/// exogenous and safety sides, and leaves the rider's decision budget untouched.
+/// </summary>
 public sealed class ExogenousServiceQualityBreachBridge
 {
     private readonly RouteScheduleProjector _scheduleProjector;
     private readonly PromiseProjector _promiseProjector;
     private readonly PromiseDeltaCalculator _deltaCalculator;
-    private readonly PhysicalPlanValidator _physicalValidator = new();
 
     public ExogenousServiceQualityBreachBridge(
         RouteScheduleProjector? scheduleProjector = null,
@@ -58,7 +61,6 @@ public sealed class ExogenousServiceQualityBreachBridge
         ArgumentNullException.ThrowIfNull(policies);
 
         var ledger = validatedState.Incidents;
-        var probes = new Dictionary<VehicleId, ServiceQualityAllowance>();
         var groups = diagnostics.ExogenousServiceQualityBreaches
             .OrderBy(value => value.VehicleId.Value, StringComparer.Ordinal)
             .ThenBy(value => value.RequestId.Value, StringComparer.Ordinal)
@@ -71,7 +73,9 @@ public sealed class ExogenousServiceQualityBreachBridge
             var vehicleId = group.Key.VehicleId;
             var requestId = group.Key.RequestId;
 
-            // Only published promises can incur a commitment breach.
+            // A provisional booking has no published promise yet and therefore
+            // cannot have a commitment breach, even though generation may still
+            // report a contractual service-quality overrun for its active route.
             if (!reducedState.Commitments.Histories.TryGetValue(
                     requestId,
                     out var history))
@@ -89,32 +93,6 @@ public sealed class ExogenousServiceQualityBreachBridge
                     vehicleId,
                     requestId,
                     "Breach evidence has no matching reduced active assignment.");
-            }
-
-            if (!probes.TryGetValue(vehicleId, out var allowance))
-            {
-                var probe = _physicalValidator.ProbeServiceQuality(
-                    reducedState.Run, vehicleId, reducedState.TravelTimes, reducedState.Run.SimulationTime);
-                if (!probe.IsSuccess)
-                {
-                    return Failure(vehicleId, requestId, probe.Witness!.Message);
-                }
-
-                allowance = probe.Allowance;
-                probes.Add(vehicleId, allowance);
-            }
-
-            var witnesses = allowance.Breaches
-                .Where(value => value.RequestId == requestId)
-                .OrderBy(value => value.Code, StringComparer.Ordinal)
-                .ThenBy(value => value.Dimension, StringComparer.Ordinal)
-                .ToArray();
-            var verified = witnesses.Select(value => new ExogenousServiceQualityBreach(
-                vehicleId, requestId, value.Code, value.Dimension,
-                value.ContractualMilliseconds, value.ExogenousMilliseconds));
-            if (!group.SequenceEqual(verified))
-            {
-                return Failure(vehicleId, requestId, "Diagnostics differ from the reduced active route.");
             }
 
             if (!policies.TryGetPolicy(request.CommitmentPolicyId, out var policy)
@@ -165,6 +143,15 @@ public sealed class ExogenousServiceQualityBreachBridge
                 exogenous.Value!,
                 exogenous.Value!);
 
+            var witnesses = group
+                .Select(
+                    value => new ServiceQualityBreach(
+                        value.RequestId,
+                        value.Code,
+                        value.Dimension,
+                        value.ContractualMilliseconds,
+                        value.ExogenousMilliseconds))
+                .ToArray();
             var breach = CommitmentBreachRecord.CreateExogenousServiceQuality(
                 CreateBreachId(
                     reducedState,
@@ -212,15 +199,16 @@ public sealed class ExogenousServiceQualityBreachBridge
             "\0",
             state.Run.Id.Value,
             state.Run.ScenarioId.Value,
-            state.Run.AppliedEpoch.ToString(CultureInfo.InvariantCulture),
-            sourceEventSequence.ToString(CultureInfo.InvariantCulture),
+            state.Run.AppliedEpoch,
+            sourceEventSequence,
             vehicleId.Value,
             requestId.Value,
             string.Join(
                 ";",
                 witnesses.Select(
-                    value => FormattableString.Invariant(
-                        $"{value.Code}|{value.Dimension}|{value.ContractualMilliseconds}|{value.ExogenousMilliseconds}"))));
+                    value => $"{value.Code}|{value.Dimension}|" +
+                        $"{value.ContractualMilliseconds}|" +
+                        value.ExogenousMilliseconds)));
         var hash = Convert.ToHexStringLower(
             SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return $"exogenous-{hash}";

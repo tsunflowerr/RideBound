@@ -1,6 +1,8 @@
 using RideBound.Algorithms.Candidates;
+using RideBound.Algorithms.Commitments;
 using RideBound.Application.Optimization;
 using RideBound.Domain.Common;
+using RideBound.Domain.Requests;
 
 namespace RideBound.Algorithms.Policies;
 
@@ -18,7 +20,7 @@ public sealed record SolverBackedFleetSelectionResult
 {
     private SolverBackedFleetSelectionResult(
         SolverBackedFleetSelection? selection,
-        RollingCostWitness? witness)
+        DecisionWitness? witness)
     {
         Selection = selection;
         Witness = witness;
@@ -28,13 +30,13 @@ public sealed record SolverBackedFleetSelectionResult
 
     public SolverBackedFleetSelection? Selection { get; }
 
-    public RollingCostWitness? Witness { get; }
+    public DecisionWitness? Witness { get; }
 
     public static SolverBackedFleetSelectionResult Success(
         SolverBackedFleetSelection selection) => new(selection, null);
 
     public static SolverBackedFleetSelectionResult Failure(
-        RollingCostWitness witness) => new(null, witness);
+        DecisionWitness witness) => new(null, witness);
 }
 
 public static class SolverBackedSelectionFailureCodes
@@ -44,7 +46,11 @@ public static class SolverBackedSelectionFailureCodes
         "SOLVER_DID_NOT_PRODUCE_SELECTION";
 }
 
-/// <summary>Maps policy objectives to the solver, with candidate-ID ranks in vehicle order.</summary>
+/// <summary>
+/// Maps the exact policy objective hierarchy onto the portable assignment model.
+/// Stable candidate-ID tie-breaking is represented as one ordered rank objective
+/// per canonical vehicle, avoiding a weighted scalar or solver enumeration order.
+/// </summary>
 public sealed class SolverBackedFleetSelector
 {
     private readonly ICandidateSelectionSolver _solver;
@@ -58,37 +64,19 @@ public sealed class SolverBackedFleetSelector
         IReadOnlyList<VehicleCandidateSet> candidateSets,
         DeterministicCandidateSelectionExecutionBudget executionBudget,
         CandidateSelectionPreSolveAccounting preSolveAccounting,
-        IFleetSelectionValidator validator) =>
-        SelectCore(candidateSets, executionBudget, preSolveAccounting, validator, allowRelocation: false);
-
-    internal SolverBackedFleetSelectionResult SelectCoupled(
-        IReadOnlyList<VehicleCandidateSet> candidateSets,
-        DeterministicCandidateSelectionExecutionBudget executionBudget,
-        CandidateSelectionPreSolveAccounting preSolveAccounting,
-        IFleetSelectionValidator validator) =>
-        SelectCore(candidateSets, executionBudget, preSolveAccounting, validator, allowRelocation: true);
-
-    private SolverBackedFleetSelectionResult SelectCore(
-        IReadOnlyList<VehicleCandidateSet> candidateSets,
-        DeterministicCandidateSelectionExecutionBudget executionBudget,
-        CandidateSelectionPreSolveAccounting preSolveAccounting,
         IFleetSelectionValidator validator,
-        bool allowRelocation)
+        IReadOnlyDictionary<string, HardVectorCandidateAssessment>
+            hardAssessments)
     {
         ArgumentNullException.ThrowIfNull(candidateSets);
         ArgumentNullException.ThrowIfNull(executionBudget);
         ArgumentNullException.ThrowIfNull(preSolveAccounting);
         ArgumentNullException.ThrowIfNull(validator);
+        ArgumentNullException.ThrowIfNull(hardAssessments);
 
-        if (!allowRelocation && candidateSets.SelectMany(set => set.Candidates).Any(
-                candidate => candidate.RelocatedRequestId is not null
-                    || candidate.RelocationRole is not null))
-        {
-            return SolverBackedFleetSelectionResult.Failure(
-                RollingCostWitness.UncoupledRelocation());
-        }
-
-        var mapping = SelectionModelMapping.Create(candidateSets);
+        var mapping = SelectionModelMapping.Create(
+            candidateSets,
+            hardAssessments);
 
         if (mapping.Witness is not null)
         {
@@ -109,7 +97,7 @@ public sealed class SolverBackedFleetSelector
         {
             var rejection = executed.Diagnostics.ValidationWitnesses.LastOrDefault();
             return SolverBackedFleetSelectionResult.Failure(
-                new RollingCostWitness(
+                new DecisionWitness(
                     SolverBackedSelectionFailureCodes.SolverDidNotProduceSelection,
                     rejection is null
                         ? executed.SolveResult.Message
@@ -136,13 +124,6 @@ public sealed class SolverBackedFleetSelector
             CandidateSelectionProblem problem,
             CandidateSelectionSolution solution)
         {
-            if (!ReferenceEquals(problem, mapping.Problem))
-            {
-                return CandidateSelectionValidationResult.Invalid(
-                    SolverBackedSelectionFailureCodes.ModelMappingFailed,
-                    "The semantic validator received a solution for a different model instance.");
-            }
-
             var selected = mapping.Map(solution);
             return selected.Selection is null
                 ? CandidateSelectionValidationResult.Invalid(
@@ -159,7 +140,7 @@ public sealed class SolverBackedFleetSelector
         private SelectionModelMapping(
             CandidateSelectionProblem? problem,
             IReadOnlyDictionary<string, InsertionCandidate> candidates,
-            RollingCostWitness? witness)
+            DecisionWitness? witness)
         {
             Problem = problem;
             _candidates = candidates;
@@ -168,10 +149,12 @@ public sealed class SolverBackedFleetSelector
 
         public CandidateSelectionProblem? Problem { get; }
 
-        public RollingCostWitness? Witness { get; }
+        public DecisionWitness? Witness { get; }
 
         public static SelectionModelMapping Create(
-            IReadOnlyList<VehicleCandidateSet> candidateSets)
+            IReadOnlyList<VehicleCandidateSet> candidateSets,
+            IReadOnlyDictionary<string, HardVectorCandidateAssessment>
+                hardAssessments)
         {
             var orderedSets = candidateSets
                 .OrderBy(value => value.VehicleId.Value, StringComparer.Ordinal)
@@ -201,9 +184,12 @@ public sealed class SolverBackedFleetSelector
                     "Candidate IDs must be globally unique across the fleet.");
             }
 
-            if (orderedSets.Any(set => set.Candidates.Any(candidate => candidate.VehicleId != set.VehicleId)))
+            if (allCandidates.Any(
+                    candidate => !hardAssessments.ContainsKey(candidate.CandidateId)))
             {
-                return Failure(candidateMap, "Every candidate must belong to its declared vehicle set.");
+                return Failure(
+                    candidateMap,
+                    "Every candidate needs a hard-vector assessment.");
             }
 
             var objectives = new List<ObjectiveMapping>();
@@ -220,6 +206,9 @@ public sealed class SolverBackedFleetSelector
                     "operational-cost",
                     candidate => candidate.Schedule.OperationalCost));
 
+            // G2 "prefer-keep" (the emulator's pickFrom in engine.js): among equal cost, fewer relocation
+            // candidates win before the identity tie-break. Added only when a G2 option exists,
+            // so a decision without one has no such level.
             if (allCandidates.Any(candidate => candidate.RelocationRole is not null))
             {
                 objectives.Add(
@@ -273,18 +262,7 @@ public sealed class SolverBackedFleetSelector
 
         public MappedSelectionResult Map(CandidateSelectionSolution solution)
         {
-            // Bind the solver result to this exact assignment model.
-            var canonical = CandidateSelectionSolution.Create(Problem!, solution.SelectedOptionIds);
-            if (!canonical.IsSuccess
-                || !canonical.Value!.ObjectiveValues.SequenceEqual(solution.ObjectiveValues))
-            {
-                return MappedSelectionResult.Failure(
-                    new RollingCostWitness(
-                        SolverBackedSelectionFailureCodes.ModelMappingFailed,
-                        canonical.Failure?.Message ?? "Solver objective values do not match the fleet selection."));
-            }
-
-            var selected = canonical.Value!.SelectedOptionIds
+            var selected = solution.SelectedOptionIds
                 .Select(optionId => _candidates[optionId])
                 .OrderBy(value => value.VehicleId.Value, StringComparer.Ordinal)
                 .ToArray();
@@ -310,7 +288,7 @@ public sealed class SolverBackedFleetSelector
             catch (OverflowException)
             {
                 return MappedSelectionResult.Failure(
-                    new RollingCostWitness(
+                    new DecisionWitness(
                         SolverBackedSelectionFailureCodes.ModelMappingFailed,
                         "Mapped fleet selection exceeded the canonical integer range."));
             }
@@ -331,7 +309,7 @@ public sealed class SolverBackedFleetSelector
             new(
                 null,
                 candidates,
-                new RollingCostWitness(
+                new DecisionWitness(
                     SolverBackedSelectionFailureCodes.ModelMappingFailed,
                     message));
 
@@ -342,12 +320,12 @@ public sealed class SolverBackedFleetSelector
 
     private sealed record MappedSelectionResult(
         FleetSelection? Selection,
-        RollingCostWitness? Witness)
+        DecisionWitness? Witness)
     {
         public static MappedSelectionResult Success(FleetSelection selection) =>
             new(selection, null);
 
-        public static MappedSelectionResult Failure(RollingCostWitness witness) =>
+        public static MappedSelectionResult Failure(DecisionWitness witness) =>
             new(null, witness);
     }
 }

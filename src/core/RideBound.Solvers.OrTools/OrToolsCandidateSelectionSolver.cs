@@ -17,7 +17,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
         ArgumentNullException.ThrowIfNull(budget);
         CandidateSelectionSolution? incumbent = null;
         var bounds = new List<ObjectiveSolveBound>();
-        var fixedBounds = new List<ObjectiveSolveBound>();
         long consumedWork = 0;
         long consumedDeterministicMicros = 0;
         ModelContext? context = null;
@@ -47,10 +46,11 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                         bounds);
             }
 
-            // Reuse the model and append equalities for newly proven levels between passes.
+            // The first pass builds the model; each later pass only appends the equalities of the
+            // levels proven since, which yields the model a fresh build would.
             var built = context is null
-                ? BuildModel(problem, new ModelIndex(problem), fixedBounds)
-                : ExtendModel(context, fixedBounds, boundsInModel);
+                ? BuildModel(problem, new ModelIndex(problem), bounds)
+                : ExtendModel(context, bounds, boundsInModel);
 
             if (built.Error is not null)
             {
@@ -61,7 +61,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             }
 
             context = built.Context!;
-            boundsInModel = fixedBounds.Count;
+            boundsInModel = bounds.Count;
             var level = problem.ObjectiveLevels[levelIndex];
             var expression = context.Objective(levelIndex);
 
@@ -177,7 +177,6 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             }
 
             bounds.Add(bound.Value!);
-            fixedBounds.Add(bound.Value!);
 
             // CP-SAT found an incumbent but did not prove the current lexicographic level optimal.
             if (status == CpSolverStatus.Feasible)
@@ -200,6 +199,7 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             bounds);
         return CandidateSelectionSolveResult.Optimal(incumbent!, diagnostics);
 
+        // Ends the solve without a solution, reporting the work and bounds counted so far.
         CandidateSelectionSolveResult Fail(
             CandidateSelectionSolveStatus status,
             string reasonCode,
@@ -215,6 +215,14 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                 bounds);
     }
 
+    /// <summary>
+    /// Builds the model of one lexicographic pass. The model is the same, variable for variable
+    /// and constraint for constraint, as the archived builder's (the model-identity
+    /// tests compare the CP-SAT protos byte for byte): the lookups come from
+    /// <paramref name="index"/> instead of a scan of every option per vehicle, request and level,
+    /// and an objective is created only when a pass uses it, because creating an expression
+    /// does not change the model.
+    /// </summary>
     internal static BuildResult BuildModel(
         CandidateSelectionProblem problem,
         ModelIndex index,
@@ -242,6 +250,8 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             model.Add(LinearExpr.Sum(requestOptions.Select(option => literals[option])) <= 1);
         }
 
+        // G2 coupling, added only when relocation options exist: a rider's donors and
+        // receivers are selected together, and at most one rider moves.
         if (index.HasRelocation)
         {
             foreach (var (donors, receivers) in index.RelocationRiders)
@@ -286,12 +296,18 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             : BuildResult.Failure(validation);
     }
 
+    /// <summary>
+    /// Brings the previous pass's model to the next pass: clears the objective and appends the
+    /// equalities of the bounds proven since, in order. A fresh build adds the same equalities
+    /// after the same base constraints, so the model is identical.
+    /// </summary>
     internal static BuildResult ExtendModel(
         ModelContext context,
         IReadOnlyList<ObjectiveSolveBound> fixedBounds,
         int boundsInModel)
     {
-        // Clear both objective proto fields to match ClearObjective in this OR-Tools version.
+        // CpModel.ClearObjective is not public in this package; clearing both proto fields is
+        // what it does, and the model-identity tests check the result byte for byte.
         context.Model.Model.Objective = null;
         context.Model.Model.FloatingPointObjective = null;
 
@@ -307,7 +323,11 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             : BuildResult.Failure(validation);
     }
 
-    /// <summary>Indexes options once per solve and preserves the archived constraint and term order.</summary>
+    /// <summary>
+    /// Per-problem lookups for <see cref="BuildModel"/>, computed once per solve. Every list keeps
+    /// option order, and vehicles, requests and relocation riders keep the order the archived
+    /// builder visited them in, so each constraint has the same terms in the same order.
+    /// </summary>
     internal sealed class ModelIndex
     {
         public ModelIndex(CandidateSelectionProblem problem)
@@ -326,6 +346,8 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
                 var option = options[optionIndex];
                 Append(byVehicle, option.VehicleId, optionIndex);
 
+                // Request identifiers are unique within an option (problem validation), so an
+                // option enters each of its requests' lists once, as Contains selected it once.
                 foreach (var request in option.RequestIds)
                 {
                     Append(byRequest, request, optionIndex);
@@ -394,7 +416,8 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
             where TKey : notnull =>
             lists.TryGetValue(key, out var list) ? list.ToArray() : [];
 
-        // Bound the total over one option per vehicle. Return null outside the canonical range.
+        // The largest sum a selection (one option per vehicle) can reach on the level, or null
+        // when it can leave the canonical range.
         private static long? ObjectiveUpperBound(
             CandidateSelectionProblem problem,
             IReadOnlyList<int[]> vehicleOptions,
@@ -522,7 +545,10 @@ public sealed class OrToolsCandidateSelectionSolver : ICandidateSelectionSolver
         return created.Value!;
     }
 
-    /// <summary>Builds objectives on demand and attaches only the current pass objective.</summary>
+    /// <summary>
+    /// A built model and its objective expressions. A level's expression (the weighted sum of its
+    /// contributions) is created on first use and never enters the model by itself.
+    /// </summary>
     internal sealed class ModelContext(
         CpModel model,
         IReadOnlyDictionary<string, BoolVar> variables,

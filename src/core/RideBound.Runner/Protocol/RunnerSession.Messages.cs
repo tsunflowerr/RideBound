@@ -93,7 +93,6 @@ public sealed partial class RunnerSession
 
         var manifest = validation.Identity!.Manifest;
         var matchesConfiguration = _c1Configuration?.Matches(manifest)
-            ?? _solverConfiguration?.Matches(manifest)
             ?? manifest.PolicyId is not (RollingCostSolverConfiguration.PolicyId or C1RunnerConfiguration.PolicyId);
         if (_executionMode == RunnerExecutionMode.OnlineRollingCost && !matchesConfiguration)
         {

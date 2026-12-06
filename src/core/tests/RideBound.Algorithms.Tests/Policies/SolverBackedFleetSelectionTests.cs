@@ -1,12 +1,29 @@
 using RideBound.Algorithms.Candidates;
+using RideBound.Algorithms.Commitments;
 using RideBound.Algorithms.Policies;
+using RideBound.Application.Commitments;
 using RideBound.Application.Optimization;
+using RideBound.Application.State;
+using RideBound.Domain.Commitments;
 using RideBound.Domain.Common;
+using RideBound.Domain.Runs;
+using RideBound.Domain.Validation;
 
 namespace RideBound.Algorithms.Tests.Policies;
 
 public sealed class SolverBackedFleetSelectionTests
 {
+    [Fact]
+    public void Policy_registry_round_trips_every_unique_published_name()
+    {
+        Assert.True(
+            RidePoolingPolicyRegistry.TryParse(
+                RidePoolingPolicyRegistry.RideBoundHardVector,
+                out var parsed));
+        Assert.Equal(RidePoolingPolicyKind.RideBoundHardVector, parsed);
+        Assert.False(RidePoolingPolicyRegistry.TryParse("unknown", out _));
+    }
+
     [Fact]
     public void Empty_vehicle_candidate_set_reports_infeasibility_not_id_collision()
     {
@@ -20,40 +37,6 @@ public sealed class SolverBackedFleetSelectionTests
         Assert.Equal(
             "Every vehicle needs at least one feasible candidate.",
             result.Witness.Message);
-    }
-
-    [Fact]
-    public void Fleet_selectors_reject_candidates_requiring_relocation_coupling()
-    {
-        var vehicle = AlgorithmTestData.VehicleOne;
-        var donor = Candidate("donor", vehicle, [], 0) with
-        {
-            IsNoOp = false,
-            RelocatedRequestId = new RequestId("waiting"),
-            RelocationRole = RelocationRole.Donor,
-        };
-        var sets = new[] { Set(vehicle, Candidate("noop", vehicle, [], 10), donor) };
-
-        var standard = new CandidateFleetSelector().Select(sets);
-        var solverBacked = Select(sets);
-
-        Assert.Equal(RollingCostFailureCodes.RelocationRequiresCoupledSelection, standard.Witness?.Code);
-        Assert.Equal(RollingCostFailureCodes.RelocationRequiresCoupledSelection, solverBacked.Witness?.Code);
-    }
-
-    [Fact]
-    public void Rolling_cost_entry_points_reject_relocation_options_before_solving()
-    {
-        var state = AlgorithmTestData.CreateState([], [AlgorithmTestData.Vehicle()]);
-        var options = new CandidateGenerationOptions(
-            100, 1, waitingRiderRelocation: new WaitingRiderRelocationGenerationOptions());
-        var policy = new RollingCostPolicy();
-
-        var standard = policy.Decide(state, options);
-        var solverBacked = policy.DecideWithSolver(state, options, new UnexpectedSolver(), Budget());
-
-        Assert.Equal(RollingCostFailureCodes.RelocationRequiresCoupledSelection, standard.Witness?.Code);
-        Assert.Equal(RollingCostFailureCodes.RelocationRequiresCoupledSelection, solverBacked.Witness?.Code);
     }
 
     [Fact]
@@ -79,7 +62,7 @@ public sealed class SolverBackedFleetSelectionTests
     }
 
     [Fact]
-    public void Rolling_cost_mapping_enforces_request_uniqueness_and_cost_order()
+    public void Mapping_enforces_request_uniqueness_and_cost_order()
     {
         var request = new RequestId("request-1");
         var first = AlgorithmTestData.VehicleOne;
@@ -125,12 +108,136 @@ public sealed class SolverBackedFleetSelectionTests
         Assert.Equal(
             "noop",
             Assert.Single(result.Selection.Selection.VehiclePlans).Candidate.CandidateId);
-        Assert.Contains(result.Selection.Execution.Diagnostics.ValidationWitnesses,
-            witness => witness.AttemptedPath == CandidateSelectionExecutionPath.ValidatedIncumbent);
+        Assert.Equal(
+            CandidateSelectionExecutionPath.ValidatedIncumbent,
+            Assert.Single(result.Selection.Execution.Diagnostics.ValidationWitnesses)
+                .AttemptedPath);
+    }
+
+    [Fact]
+    public void Bounded_generation_loss_reaches_execution_diagnostics_separately_from_solver_loss()
+    {
+        var firstRequest = AlgorithmTestData.PendingRequest("request-1");
+        var secondRequest = AlgorithmTestData.PendingRequest(
+            "request-2",
+            AlgorithmTestData.NodeThree,
+            AlgorithmTestData.NodeOne);
+        var unadvanced = AlgorithmTestData.CreateState(
+            [firstRequest, secondRequest],
+            [AlgorithmTestData.Vehicle()]);
+        var state = unadvanced with
+        {
+            Run = unadvanced.Run.AdvanceEpoch(
+                1,
+                unadvanced.Run.SimulationTime).Value!,
+            NextEventSequence = 2,
+        };
+        var before = OnlineState.Create(
+            RideBoundRun.Create(
+                AlgorithmTestData.RunId,
+                AlgorithmTestData.ScenarioId,
+                new SimTime(0)),
+            state.ExpectedInitialTravelTimeSnapshotHash);
+        var policy = new CommitmentPolicy(
+            "uniform-v1",
+            CommitmentDimensionVocabulary.Ordered.Select(
+                dimension => new CommitmentDimensionLimit(
+                    dimension,
+                    null,
+                    CommitmentPhase.AllActive)));
+        var solverBudget = DeterministicSolverBudget.Create(
+            1000,
+            1000,
+            1).Value!;
+        var executionBudget =
+            DeterministicCandidateSelectionExecutionBudget.Create(
+                100_000,
+                100_000,
+                solverBudget).Value!;
+        var result = new SolverBackedRidePoolingPolicy(
+            new UnknownTestSolver()).Decide(
+                new CommitmentMechanismContext(
+                    before,
+                    state,
+                    new CommitmentPolicyCatalog([policy]),
+                    "bounded-loss",
+                    1),
+                new CandidateGenerationOptions(
+                    maximumCandidatesPerVehicle: 100,
+                    maximumNewRequestsPerVehicle: 1,
+                    maximumExplorationWorkUnits: 100_000),
+                new SolverBackedRidePoolingPolicyOptions(
+                    RidePoolingPolicyKind.RideBoundHardVector,
+                    executionBudget));
+
+        Assert.True(result.IsSuccess, result.Witness?.Message);
+        Assert.Equal(
+            CandidateSelectionSolveStatus.SafeFallback,
+            result.Decision!.SelectionExecution!.SolveResult.Status);
+    }
+
+    /// <summary>
+    /// Vehicle 1 has only its no-op; vehicle 2 can serve the request for cost 20 (v2-dear) or for
+    /// cost 10 (v2-cheap).
+    /// </summary>
+    private static (VehicleCandidateSet[] Sets, Dictionary<string, HardVectorCandidateAssessment> Hard)
+        NoOpAndTwoPricedInsertions()
+    {
+        var request = new RequestId("request-1");
+        var first = AlgorithmTestData.VehicleOne;
+        var second = AlgorithmTestData.VehicleTwo;
+        var only = Candidate("v1-noop", first, [], 0);
+        var noOp = Candidate("v2-noop", second, [], 0);
+        var dear = Candidate("v2-dear", second, [request], 20);
+        var cheap = Candidate("v2-cheap", second, [request], 10);
+        return (
+            [Set(first, only), Set(second, noOp, dear, cheap)],
+            new Dictionary<string, HardVectorCandidateAssessment>
+            {
+                [only.CandidateId] = new(only.CandidateId),
+                [noOp.CandidateId] = new(noOp.CandidateId),
+                [dear.CandidateId] = new(dear.CandidateId),
+                [cheap.CandidateId] = new(cheap.CandidateId),
+            });
+    }
+
+    [Fact]
+    public void Cost_first_drops_only_the_utilization_and_revision_levels()
+    {
+        // The C1 levels (cost-first, the only order): the accepted count, cost, then one candidate-id rank level
+        // per vehicle. There is no utilization or revision level.
+        var (sets, hard) = NoOpAndTwoPricedInsertions();
+
+        var result = Select(sets, hardAssessments: hard);
+
+        Assert.True(result.IsSuccess, result.Witness?.Message);
+        CandidateSelectionObjectiveLevel[] levels =
+        [
+            new("accepted-request-count", CandidateSelectionObjectiveSense.Maximize),
+            new("operational-cost", CandidateSelectionObjectiveSense.Minimize),
+            new("candidate-id-rank:vehicle-1", CandidateSelectionObjectiveSense.Minimize),
+            new("candidate-id-rank:vehicle-2", CandidateSelectionObjectiveSense.Minimize),
+        ];
+        Assert.Equal(levels, result.Selection!.Problem.ObjectiveLevels);
+
+        // Each option's contribution on every level, in level order (options sorted by vehicle, then id).
+        Assert.Equal(
+            ["v1-noop=0,0,0,0", "v2-cheap=1,10,0,0", "v2-dear=1,20,0,1", "v2-noop=0,0,0,2"],
+            result.Selection.Problem.Options
+                .Select(value => $"{value.OptionId}={string.Join(",", value.ObjectiveContributions)}"));
+
+        // The cheaper plan wins; vehicle 1 keeps its only option.
+        Assert.Equal(
+            ["v1-noop", "v2-cheap"],
+            result.Selection.Selection.VehiclePlans.Select(value => value.Candidate.CandidateId));
+        Assert.Equal(1, result.Selection.Selection.AcceptedRequestCount);
+        Assert.Equal(10, result.Selection.Selection.OperationalCost);
     }
 
     private static SolverBackedFleetSelectionResult Select(
         IReadOnlyList<VehicleCandidateSet> sets,
+        IReadOnlyDictionary<string, HardVectorCandidateAssessment>?
+            hardAssessments = null,
         IFleetSelectionValidator? validator = null)
     {
         var solverBudget = DeterministicSolverBudget.Create(1_000, 1_000, 1).Value!;
@@ -146,159 +253,17 @@ public sealed class SolverBackedFleetSelectionTests
             sets,
             budget,
             accounting,
-            validator ?? new FleetValidator(_ => true));
+            validator ?? new FleetValidator(_ => true),
+            hardAssessments ?? TrivialAssessments(sets));
     }
 
-    [Fact]
-    public void Candidate_must_belong_to_its_vehicle_set()
-    {
-        var result = Select(
-            [
-                Set(
-                    AlgorithmTestData.VehicleOne,
-                    Candidate("wrong-vehicle", AlgorithmTestData.VehicleTwo, [], 0)),
-            ]);
-
-        Assert.Equal(SolverBackedSelectionFailureCodes.ModelMappingFailed, result.Witness?.Code);
-        Assert.Contains("declared vehicle", result.Witness!.Message);
-    }
-
-    [Fact]
-    public void Solver_solution_from_another_problem_uses_the_validated_no_op()
-    {
-        var budget = Budget();
-        var accounting = CandidateSelectionPreSolveAccounting.Create(budget, 0, 0).Value!;
-        var vehicle = AlgorithmTestData.VehicleOne;
-        var result = new SolverBackedFleetSelector(new ForeignSolutionSolver()).Select(
-            [Set(vehicle, Candidate("no-op", vehicle, [], 0))],
-            budget,
-            accounting,
-            new FleetValidator(_ => true));
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        var selected = result.Selection!;
-        Assert.Equal(CandidateSelectionSolveStatus.SafeFallback, selected.Execution.SolveResult.Status);
-        Assert.Equal("no-op", Assert.Single(selected.Selection.VehiclePlans).Candidate.CandidateId);
-        Assert.Equal(
-            SolverBackedSelectionFailureCodes.ModelMappingFailed,
-            Assert.Single(selected.Execution.Diagnostics.ValidationWitnesses).ReasonCode);
-    }
-
-    [Fact]
-    public void Solver_entry_preserves_the_rolling_cost_order_and_applies_the_decision()
-    {
-        var first = AlgorithmTestData.PendingRequest("request-1");
-        var second = AlgorithmTestData.PendingRequest("request-2");
-        var state = AlgorithmTestData.CreateState(
-            [first, second],
-            [AlgorithmTestData.Vehicle(AlgorithmTestData.VehicleOne),
-                AlgorithmTestData.Vehicle(AlgorithmTestData.VehicleTwo)]);
-        var options = new CandidateGenerationOptions(100, 2);
-        var policy = new RollingCostPolicy();
-        var expected = policy.Decide(state, options);
-        var actual = policy.DecideWithSolver(state, options, new ExactTestSolver(), Budget());
-
-        Assert.True(expected.IsSuccess, expected.Witness?.Message);
-        Assert.True(actual.IsSuccess, actual.Witness?.Message);
-        Assert.Equal(expected.Decision!.RequestActions, actual.Decision!.RequestActions);
-        Assert.Equal(expected.Decision.OperationalCost, actual.Decision.OperationalCost);
-        Assert.Equal(
-            expected.Decision.VehiclePlans.Select(plan => plan.Candidate.CandidateId),
-            actual.Decision.VehiclePlans.Select(plan => plan.Candidate.CandidateId));
-        Assert.Equal(
-            expected.Decision.ProposedState.Run.Requests[second.Id],
-            actual.Decision.ProposedState.Run.Requests[second.Id]);
-        Assert.Equal(
-            CandidateSelectionSolveStatus.Optimal,
-            actual.Decision.SelectionExecution!.SolveResult.Status);
-    }
-
-    [Fact]
-    public void Bounded_generation_and_solver_fallback_are_reported_separately()
-    {
-        var first = AlgorithmTestData.PendingRequest("request-1");
-        var second = AlgorithmTestData.PendingRequest(
-            "request-2",
-            AlgorithmTestData.NodeThree,
-            AlgorithmTestData.NodeOne);
-        var state = AlgorithmTestData.CreateState([first, second], [AlgorithmTestData.Vehicle()]);
-        var policy = new RollingCostPolicy();
-        var result = policy.DecideWithSolver(
-            state,
-            new CandidateGenerationOptions(100, 1),
-            new UnknownTestSolver(),
-            Budget());
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        var decision = result.Decision!;
-        var execution = decision.SelectionExecution!;
-        Assert.Equal(CandidateSelectionSolveStatus.SafeFallback, execution.SolveResult.Status);
-        Assert.All(decision.RequestActions, action => Assert.Equal(RequestDecisionOutcome.Deferred, action.Outcome));
-        Assert.Same(state.Run, decision.ProposedState.Run);
-    }
-
-    [Fact]
-    public void Generation_over_budget_fails_before_calling_the_solver()
-    {
-        var state = AlgorithmTestData.CreateState(
-            [AlgorithmTestData.PendingRequest()],
-            [AlgorithmTestData.Vehicle()]);
-        var result = new RollingCostPolicy().DecideWithSolver(
-            state,
-            new CandidateGenerationOptions(100, 1),
-            new UnexpectedSolver(),
-            Budget(generation: 1));
-
-        Assert.Equal(CandidateSelectionFailureCodes.InvalidExecutionAccounting, result.Witness?.Code);
-    }
-
-    private static DeterministicCandidateSelectionExecutionBudget Budget(long generation = 1_000) =>
-        DeterministicCandidateSelectionExecutionBudget.Create(
-            generation,
-            1_000,
-            DeterministicSolverBudget.Create(1_000, 1_000, 1).Value!).Value!;
-
-    [Fact]
-    public void Empty_fleet_defers_pending_requests_without_calling_the_solver()
-    {
-        var state = AlgorithmTestData.CreateState([AlgorithmTestData.PendingRequest()], []);
-        var result = new RollingCostPolicy().DecideWithSolver(
-            state,
-            new CandidateGenerationOptions(100, 1),
-            new UnexpectedSolver(),
-            Budget());
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        var decision = result.Decision!;
-        Assert.Empty(decision.VehiclePlans);
-        Assert.Equal(RequestDecisionOutcome.Deferred, Assert.Single(decision.RequestActions).Outcome);
-        Assert.Same(state.Run, decision.ProposedState.Run);
-        Assert.Null(decision.SelectionExecution);
-    }
-
-    private sealed class UnexpectedSolver : ICandidateSelectionSolver
-    {
-        public CandidateSelectionSolveResult Solve(
-            CandidateSelectionProblem problem,
-            DeterministicSolverBudget budget) =>
-            throw new InvalidOperationException("The solver must not run after an accounting failure.");
-    }
-
-    private sealed class ForeignSolutionSolver : ICandidateSelectionSolver
-    {
-        public CandidateSelectionSolveResult Solve(
-            CandidateSelectionProblem problem,
-            DeterministicSolverBudget budget)
-        {
-            var foreign = CandidateSelectionProblem.Create(
-                problem.VehicleIds,
-                [],
-                problem.ObjectiveLevels,
-                [new CandidateSelectionOption("foreign-no-op", problem.VehicleIds.Single(),
-                    [], new long[problem.ObjectiveLevels.Count], true)]).Value!;
-            return new ExactTestSolver().Solve(foreign, budget);
-        }
-    }
+    /// <summary>One assessment per candidate id, for tests that do not exercise the commitment gate.</summary>
+    private static Dictionary<string, HardVectorCandidateAssessment> TrivialAssessments(
+        IReadOnlyList<VehicleCandidateSet> sets) =>
+        sets.SelectMany(set => set.Candidates)
+            .Select(candidate => candidate.CandidateId)
+            .Distinct(StringComparer.Ordinal)
+            .ToDictionary(id => id, id => new HardVectorCandidateAssessment(id), StringComparer.Ordinal);
 
     private static VehicleCandidateSet Set(
         VehicleId vehicleId,

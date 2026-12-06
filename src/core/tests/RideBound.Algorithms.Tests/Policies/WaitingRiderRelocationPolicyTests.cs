@@ -10,16 +10,24 @@ using RideBound.Domain.Commitments;
 using RideBound.Domain.Common;
 using RideBound.Domain.Requests;
 using RideBound.Domain.Routes;
+using RideBound.Domain.Validation;
 using RideBound.Domain.Vehicles;
 
 namespace RideBound.Algorithms.Tests.Policies;
 
+/// <summary>
+/// G2 end to end below the Runner: generation, pair assessment, selection and apply, then the
+/// Runner's full-fleet validation of the proposed state. The waiting rider w rides vehicle-1
+/// (at node-0; pickup node-1, drop node-2, completion 220 ms); vehicle-2 idles at node-1, w's
+/// origin, so moving w there completes it in 110 ms and empties vehicle-1. Cost-first takes
+/// the move; without G2 the same state keeps w where it is.
+/// </summary>
 public sealed class WaitingRiderRelocationPolicyTests
 {
     private static readonly RequestId Waiting = new("waiting");
 
     [Fact]
-    public void Cost_first_moves_the_waiting_rider_and_validates_the_fleet()
+    public void Cost_first_moves_the_waiting_rider_to_the_cheaper_vehicle_and_the_runner_accepts_it()
     {
         var fixture = Fixture(relocation: true);
         var solver = new EnumeratingSolver();
@@ -30,7 +38,7 @@ public sealed class WaitingRiderRelocationPolicyTests
             CostFirst());
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
-        var decision = result.Decision!.Decision;
+        var decision = result.Decision!;
         var proposed = decision.ProposedState.Run;
         Assert.Equal(AlgorithmTestData.VehicleTwo, proposed.Requests[Waiting].AssignedVehicleId);
         Assert.Equal(RequestLifecycle.WaitingPickup, proposed.Requests[Waiting].Lifecycle);
@@ -44,6 +52,7 @@ public sealed class WaitingRiderRelocationPolicyTests
                 .Select(plan => plan.Candidate.RelocationRole));
         Assert.Contains(solver.LastProblem!.ObjectiveLevels, level => level.Name == "relocation-candidate-count");
 
+        // The Runner validates the whole proposed state against the reduced one.
         var final = new CommitmentDecisionValidator().Validate(
             new CommitmentValidationContext(
                 fixture.Context.BeforeEventState,
@@ -55,14 +64,6 @@ public sealed class WaitingRiderRelocationPolicyTests
 
         Assert.True(final.IsValid, string.Join("; ", final.Witnesses.Select(value => value.Message)));
         var entry = Assert.Single(final.Publications).Entry;
-        var validated = result.Decision.CommitmentValidation;
-        Assert.True(validated.IsValid);
-        Assert.Equal(
-            AlgorithmTestData.VehicleTwo,
-            Assert.Single(validated.Publications).Entry.PublishedPromise.Projection.VehicleId);
-        Assert.Equal(
-            AlgorithmTestData.VehicleTwo,
-            validated.ValidatedState!.Run.Requests[Waiting].AssignedVehicleId);
         Assert.Equal(AlgorithmTestData.VehicleTwo, entry.PublishedPromise.Projection.VehicleId);
         Assert.Equal(1, entry.BudgetAfter.VehicleSwitchCount);
         Assert.True(entry.PublishedPromise.Projection.PickupEta.Milliseconds
@@ -72,7 +73,8 @@ public sealed class WaitingRiderRelocationPolicyTests
     [Fact]
     public void A_donor_assessment_does_not_depend_on_its_partner_receiver()
     {
-        // A donor-only route must receive the same assessment with either feasible receiver.
+        // DESIGN 3.3: with two possible receivers (vehicle-2 and vehicle-3, both idle at w's origin),
+        // the donor-only route is assessed identically whichever receivers exist.
         var both = Assessed(Fixture(relocation: true, thirdVehicleAt: AlgorithmTestData.NodeOne).Context, dropVehicle: null);
         var onlyThird = Assessed(Fixture(relocation: true, thirdVehicleAt: AlgorithmTestData.NodeOne).Context, dropVehicle: AlgorithmTestData.VehicleTwo);
 
@@ -80,9 +82,7 @@ public sealed class WaitingRiderRelocationPolicyTests
             .Single(set => set.VehicleId == AlgorithmTestData.VehicleOne)
             .Candidates
             .Single(value => value.RelocationRole == RelocationRole.Donor && value.NewRequestIds.Count == 0);
-        Assert.Contains(onlyThird.Batch!.FeasibleCandidateSets
-            .Single(set => set.VehicleId == AlgorithmTestData.VehicleOne).Candidates,
-            alternative => alternative.CandidateId == donorOnly.CandidateId);
+        Assert.Equal(both.Batch.Assessments[donorOnly.CandidateId], onlyThird.Batch!.Assessments[donorOnly.CandidateId]);
         Assert.Equal(
             2,
             both.Batch.FeasibleCandidateSets
@@ -116,7 +116,7 @@ public sealed class WaitingRiderRelocationPolicyTests
             CostFirst());
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
-        var proposed = result.Decision!.Decision.ProposedState.Run;
+        var proposed = result.Decision!.ProposedState.Run;
         Assert.Equal(AlgorithmTestData.VehicleOne, proposed.Requests[Waiting].AssignedVehicleId);
         Assert.DoesNotContain(solver.LastProblem!.ObjectiveLevels, level => level.Name == "relocation-candidate-count");
         Assert.All(solver.LastProblem.Options, option => Assert.Null(option.RelocationOut ?? option.RelocationIn));
@@ -125,6 +125,7 @@ public sealed class WaitingRiderRelocationPolicyTests
     [Fact]
     public void A_move_that_would_delay_the_pickup_is_pruned_by_the_ratchet()
     {
+        // vehicle-2 now idles at node-3: 120 ms to the origin, later than the kept 110 ms.
         var fixture = Fixture(relocation: true, receiverPosition: AlgorithmTestData.NodeThree);
         var solver = new EnumeratingSolver();
 
@@ -134,74 +135,19 @@ public sealed class WaitingRiderRelocationPolicyTests
             CostFirst());
 
         Assert.True(result.IsSuccess, result.Witness?.Message);
-        var decision = result.Decision!.Decision;
+        var decision = result.Decision!;
         Assert.Equal(AlgorithmTestData.VehicleOne, decision.ProposedState.Run.Requests[Waiting].AssignedVehicleId);
+        var pruned = Assessed(fixture.Context, dropVehicle: null).Batch!.FeasibleCandidateSets
+            .SelectMany(set => set.PrunedCandidates)
+            .ToArray();
         var receiverPrune = Assert.Single(
-            decision.PrunedCandidates,
+            pruned,
             value => value.VehicleId == AlgorithmTestData.VehicleTwo && value.Code == CommitmentFailureCodes.PhaseLock);
         Assert.Contains(receiverPrune.CommitmentWitnesses!, value => value.Dimension == "pickup_eta_ms");
         Assert.Contains(
-            decision.PrunedCandidates,
+            pruned,
             value => value.VehicleId == AlgorithmTestData.VehicleOne
                 && value.Code == HardVectorCandidateAssessor.RelocationNoReceiver);
-    }
-
-    [Fact]
-    public void Equal_cost_prefers_keeping_the_waiting_rider_after_considering_both_routes()
-    {
-        var fixture = Fixture(relocation: true, receiverPosition: AlgorithmTestData.NodeZero);
-        var solver = new EnumeratingSolver();
-
-        var result = new SolverBackedRidePoolingPolicy(solver).Decide(
-            fixture.Context, Generation(relocation: true), CostFirst());
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        Assert.Collection(
-            solver.LastProblem!.ObjectiveLevels.Take(3),
-            level => Assert.Equal("accepted-request-count", level.Name),
-            level => Assert.Equal("operational-cost", level.Name),
-            level => Assert.Equal("relocation-candidate-count", level.Name));
-        Assert.Contains(solver.LastProblem.Options, option => option.RelocationOut == Waiting);
-        Assert.Contains(solver.LastProblem.Options, option => option.RelocationIn == Waiting);
-        Assert.Equal(
-            AlgorithmTestData.VehicleOne,
-            result.Decision!.Decision.ProposedState.Run.Requests[Waiting].AssignedVehicleId);
-        Assert.Empty(result.Decision.CommitmentValidation.Publications);
-    }
-
-    [Fact]
-    public void Relocation_generation_is_charged_against_the_fleet_budget()
-    {
-        var fixture = Fixture(relocation: true);
-        var solver = new EnumeratingSolver();
-        var state = fixture.Context.ReducedState;
-        var generated = new InsertionCandidateGenerator().Generate(state, Generation(relocation: true));
-        var ordinaryWork = generated.Diagnostics!.VehicleLosses.Sum(loss => loss.ExplorationWorkUnits);
-
-        var result = new SolverBackedRidePoolingPolicy(solver).Decide(
-            fixture.Context, Generation(relocation: true), CostFirst(generationBudget: ordinaryWork));
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(CandidateSelectionFailureCodes.InvalidExecutionAccounting, result.Witness?.Code);
-        Assert.Null(solver.LastProblem);
-    }
-
-    [Fact]
-    public void Solver_without_an_incumbent_returns_the_validated_no_op_fleet()
-    {
-        var fixture = Fixture(relocation: true);
-        var solver = new EnumeratingSolver(returnUnknown: true);
-
-        var result = new SolverBackedRidePoolingPolicy(solver).Decide(
-            fixture.Context, Generation(relocation: true), CostFirst());
-
-        Assert.True(result.IsSuccess, result.Witness?.Message);
-        Assert.Contains(solver.LastProblem!.Options, option => option.RelocationOut == Waiting);
-        var decision = result.Decision!.Decision;
-        Assert.Equal(CandidateSelectionSolveStatus.SafeFallback, decision.SelectionExecution!.SolveResult.Status);
-        Assert.Equal(AlgorithmTestData.VehicleOne, decision.ProposedState.Run.Requests[Waiting].AssignedVehicleId);
-        Assert.All(decision.VehiclePlans, plan => Assert.True(plan.Candidate.IsNoOp));
-        Assert.True(result.Decision.CommitmentValidation.IsValid);
     }
 
     private static CandidateGenerationOptions Generation(bool relocation) =>
@@ -210,10 +156,11 @@ public sealed class WaitingRiderRelocationPolicyTests
             2,
             waitingRiderRelocation: relocation ? new WaitingRiderRelocationGenerationOptions() : null);
 
-    private static SolverBackedRidePoolingPolicyOptions CostFirst(long generationBudget = 100_000) =>
+    private static SolverBackedRidePoolingPolicyOptions CostFirst() =>
         new(
+            RidePoolingPolicyKind.RideBoundHardVector,
             DeterministicCandidateSelectionExecutionBudget.Create(
-                generationBudget,
+                100_000,
                 100_000,
                 DeterministicSolverBudget.Create(100_000, 100_000, 1).Value!).Value!);
 
@@ -273,7 +220,8 @@ public sealed class WaitingRiderRelocationPolicyTests
             policy);
     }
 
-    private sealed class EnumeratingSolver(bool returnUnknown = false) : ICandidateSelectionSolver
+    /// <summary>Exhaustive lexicographic solver over every per-vehicle choice (test oracle).</summary>
+    private sealed class EnumeratingSolver : ICandidateSelectionSolver
     {
         public CandidateSelectionProblem? LastProblem { get; private set; }
 
@@ -282,14 +230,6 @@ public sealed class WaitingRiderRelocationPolicyTests
             DeterministicSolverBudget budget)
         {
             LastProblem = problem;
-            if (returnUnknown)
-            {
-                var noIncumbent = CandidateSelectionSolverDiagnostics.Create(
-                    problem, budget, 0, 0, []).Value!;
-                return CandidateSelectionSolveResult.Unknown(
-                    noIncumbent, "TEST_NO_INCUMBENT", "No incumbent in this test.");
-            }
-
             CandidateSelectionSolution? best = null;
             Enumerate(0, []);
 

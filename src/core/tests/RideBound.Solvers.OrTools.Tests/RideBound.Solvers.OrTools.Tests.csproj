@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\..\RideBound.Algorithms\RideBound.Algorithms.csproj" />
     <ProjectReference Include="..\..\RideBound.Application\RideBound.Application.csproj" />
+    <ProjectReference Include="..\..\RideBound.Algorithms\RideBound.Algorithms.csproj" />
     <ProjectReference Include="..\..\RideBound.Domain\RideBound.Domain.csproj" />
     <ProjectReference Include="..\..\RideBound.Solvers.OrTools\RideBound.Solvers.OrTools.csproj" />
   </ItemGroup>

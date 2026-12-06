@@ -1,3 +1,5 @@
+// Reference code for the tests only; the Runner does not use it.
+
 using RideBound.Algorithms.Candidates;
 using RideBound.Domain.Common;
 
@@ -9,14 +11,6 @@ public sealed class CandidateFleetSelector
         IReadOnlyList<VehicleCandidateSet> vehicleCandidateSets)
     {
         ArgumentNullException.ThrowIfNull(vehicleCandidateSets);
-        if (vehicleCandidateSets.SelectMany(set => set.Candidates).Any(
-                candidate => candidate.RelocatedRequestId is not null
-                    || candidate.RelocationRole is not null))
-        {
-            return FleetSelectionResult.Failure(
-                RollingCostWitness.UncoupledRelocation());
-        }
-
         var orderedSets = vehicleCandidateSets
             .OrderBy(value => value.VehicleId.Value, StringComparer.Ordinal)
             .ToArray();
@@ -26,13 +20,13 @@ public sealed class CandidateFleetSelector
         if (missing is not null)
         {
             return FleetSelectionResult.Failure(
-                new RollingCostWitness(
-                    RollingCostFailureCodes.NoVehiclePlan,
+                new DecisionWitness(
+                    DecisionFailureCodes.NoVehiclePlan,
                     "Every vehicle requires at least one feasible plan, including no-op."));
         }
 
         FleetSelection? best = null;
-        RollingCostWitness? overflow = null;
+        DecisionWitness? overflow = null;
         Enumerate(
             index: 0,
             orderedSets,
@@ -50,8 +44,8 @@ public sealed class CandidateFleetSelector
 
         return FleetSelectionResult.Failure(
             overflow
-            ?? new RollingCostWitness(
-                RollingCostFailureCodes.NoVehiclePlan,
+            ?? new DecisionWitness(
+                DecisionFailureCodes.NoVehiclePlan,
                 "No globally consistent fleet candidate set exists."));
     }
 
@@ -63,7 +57,7 @@ public sealed class CandidateFleetSelector
         int acceptedCount,
         long operationalCost,
         ref FleetSelection? best,
-        ref RollingCostWitness? overflow)
+        ref DecisionWitness? overflow)
     {
         if (index == vehicleCandidateSets.Count)
         {
@@ -97,11 +91,16 @@ public sealed class CandidateFleetSelector
             {
                 nextCost = checked(
                     operationalCost + candidate.Schedule.OperationalCost);
+
+                if (nextCost > DomainLimits.MaxCanonicalInteger)
+                {
+                    throw new OverflowException();
+                }
             }
             catch (OverflowException)
             {
-                overflow ??= new RollingCostWitness(
-                    RollingCostFailureCodes.OperationalCostOverflow,
+                overflow ??= new DecisionWitness(
+                    DecisionFailureCodes.OperationalCostOverflow,
                     "Fleet operational cost exceeded the integer range.");
                 continue;
             }

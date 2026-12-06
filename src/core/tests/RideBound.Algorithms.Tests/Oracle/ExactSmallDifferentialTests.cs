@@ -12,8 +12,6 @@ namespace RideBound.Algorithms.Tests.Oracle;
 
 public sealed class ExactSmallDifferentialTests
 {
-    private static readonly CandidateGenerationOptions SmallStateOptions = new(100_000, 2);
-
     [Theory]
     [MemberData(nameof(PublishedSeeds))]
     public void Production_generator_and_selector_match_independent_oracle(
@@ -21,9 +19,10 @@ public sealed class ExactSmallDifferentialTests
     {
         var state = CreateGeneratedState(seed);
         var generator = new InsertionCandidateGenerator();
-        var generated = generator.Generate(state, SmallStateOptions);
-        Assert.True(generated.IsSuccess, $"seed={seed}; generator={generated.Witness}");
-
+        var generated = generator.Generate(state, AlgorithmTestData.SmallGeneration);
+        Assert.True(
+            generated.IsSuccess,
+            $"seed={seed}; generator={generated.Witness}");
         var oracle = ExactSmallOracle.Generate(state);
         var productionIds =
             new Dictionary<(VehicleId, string), string>();
@@ -59,17 +58,17 @@ public sealed class ExactSmallDifferentialTests
 
         var oracleSelection = ExactSmallOracle.Select(oracle, productionIds);
         var productionDecision =
-            new RollingCostPolicy().Decide(state, SmallStateOptions);
+            new ReferenceSelectionPolicy().Decide(state, AlgorithmTestData.SmallGeneration);
 
         Assert.True(
             productionDecision.IsSuccess,
             $"seed={seed}; selector={productionDecision.Witness}");
         Assert.Equal(
             oracleSelection.AcceptedRequestCount,
-            productionDecision.Decision!.AcceptedRequestCount);
+            productionDecision.Decision!.VehiclePlans.Sum(value => value.Candidate.NewRequestIds.Count));
         Assert.Equal(
             oracleSelection.OperationalCost,
-            productionDecision.Decision.OperationalCost);
+            productionDecision.Decision.VehiclePlans.Sum(value => value.Candidate.Schedule.OperationalCost));
         Assert.Equal(
             oracleSelection.Candidates.Select(value => value.SemanticKey),
             productionDecision.Decision.VehiclePlans
@@ -84,7 +83,7 @@ public sealed class ExactSmallDifferentialTests
     }
 
     public static IEnumerable<object[]> PublishedSeeds() =>
-        Enumerable.Range(0, 32).Select(value => new object[] { value });
+        Enumerable.Range(0, 64).Select(value => new object[] { value });
 
     private static OnlineState CreateGeneratedState(int seed)
     {

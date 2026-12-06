@@ -32,7 +32,7 @@ public sealed record FleetSelectionResult
 {
     private FleetSelectionResult(
         FleetSelection? selection,
-        RollingCostWitness? witness)
+        DecisionWitness? witness)
     {
         Selection = selection;
         Witness = witness;
@@ -42,33 +42,27 @@ public sealed record FleetSelectionResult
 
     public FleetSelection? Selection { get; }
 
-    public RollingCostWitness? Witness { get; }
+    public DecisionWitness? Witness { get; }
 
     public static FleetSelectionResult Success(FleetSelection selection) =>
         new(selection, null);
 
-    public static FleetSelectionResult Failure(RollingCostWitness witness) =>
+    public static FleetSelectionResult Failure(DecisionWitness witness) =>
         new(null, witness);
 }
 
-public sealed record RollingCostDecision(
+public sealed record DispatchDecision(
     OnlineState ProposedState,
     IReadOnlyList<SelectedVehiclePlan> VehiclePlans,
     IReadOnlyList<RequestDecisionAction> RequestActions,
-    IReadOnlyList<CandidatePruneWitness> PrunedCandidates,
-    int AcceptedRequestCount,
-    long OperationalCost)
-{
-    public CandidateSelectionExecutionResult? SelectionExecution { get; init; }
+    CandidateSelectionExecutionResult? SelectionExecution = null,
+    CandidateGenerationDiagnostics? GenerationDiagnostics = null);
 
-    public CandidateGenerationDiagnostics? GenerationDiagnostics { get; init; }
-}
-
-public sealed record RollingCostDecisionResult
+public sealed record DispatchDecisionResult
 {
-    private RollingCostDecisionResult(
-        RollingCostDecision? decision,
-        RollingCostWitness? witness)
+    private DispatchDecisionResult(
+        DispatchDecision? decision,
+        DecisionWitness? witness)
     {
         Decision = decision;
         Witness = witness;
@@ -76,39 +70,36 @@ public sealed record RollingCostDecisionResult
 
     public bool IsSuccess => Decision is not null;
 
-    public RollingCostDecision? Decision { get; }
+    public DispatchDecision? Decision { get; }
 
-    public RollingCostWitness? Witness { get; }
+    public DecisionWitness? Witness { get; }
 
-    public static RollingCostDecisionResult Success(
-        RollingCostDecision decision) =>
+    public static DispatchDecisionResult Success(
+        DispatchDecision decision) =>
         new(decision, null);
 
-    public static RollingCostDecisionResult Failure(
-        RollingCostWitness witness) =>
+    public static DispatchDecisionResult Failure(
+        DecisionWitness witness) =>
         new(null, witness);
 }
 
-public sealed record RollingCostWitness(string Code, string Message)
-{
-    internal static RollingCostWitness UncoupledRelocation() => new(
-        RollingCostFailureCodes.RelocationRequiresCoupledSelection,
-        "Waiting-rider relocation requires coupled donor and receiver selection.");
-}
+public sealed record DecisionWitness(
+    string Code,
+    string Message);
 
-public static class RollingCostFailureCodes
+public static class DecisionFailureCodes
 {
     public const string CandidateGenerationFailed =
         "CANDIDATE_GENERATION_FAILED";
     public const string NoVehiclePlan = "NO_VEHICLE_PLAN";
-    public const string RelocationRequiresCoupledSelection =
-        "RELOCATION_REQUIRES_COUPLED_SELECTION";
     public const string OperationalCostOverflow = "OPERATIONAL_COST_OVERFLOW";
     public const string SelectedCandidateInvalid = "SELECTED_CANDIDATE_INVALID";
     public const string DecisionApplyFailed = "DECISION_APPLY_FAILED";
+    public const string CommitmentAssessmentFailed =
+        "COMMITMENT_ASSESSMENT_FAILED";
 }
 
-public static class RollingCostReasonCodes
+public static class DispatchReasonCodes
 {
     public const string Accepted = "ACCEPTED";
     public const string NoFeasibleInsertion = "NO_FEASIBLE_INSERTION";

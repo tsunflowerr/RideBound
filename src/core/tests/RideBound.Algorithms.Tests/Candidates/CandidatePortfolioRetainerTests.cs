@@ -160,7 +160,7 @@ public sealed class CandidatePortfolioRetainerTests
     }
 
     [Fact]
-    public void Portfolio_keeps_the_same_candidates_when_input_order_changes()
+    public void Portfolio_is_permutation_deterministic_and_conserves_exact_omission_digest_input()
     {
         var candidates = new[]
         {
@@ -378,6 +378,7 @@ public sealed class CandidatePortfolioRetainerTests
                 2));
     }
 
+    // Rank first, then retain: the order the candidate generator uses.
     private CandidateRetentionResult RankAndRetain(
         IReadOnlyCollection<InsertionCandidate> candidates,
         int maximumCandidates) =>
@@ -385,7 +386,8 @@ public sealed class CandidatePortfolioRetainerTests
             CandidatePortfolioRetainer.Rank(candidates).ToArray(),
             maximumCandidates);
 
-    // Legacy reference: keep the no-op and the top maximumCandidates - 1 ranked candidates.
+    // The legacy retention, kept here only as the reference the portfolio is measured against:
+    // a plain cut of the ranking to the maximumCandidates - 1 best-ranked candidates and the no-op.
     private static InsertionCandidate[] LegacyCut(
         IReadOnlyCollection<InsertionCandidate> candidates,
         int maximumCandidates)

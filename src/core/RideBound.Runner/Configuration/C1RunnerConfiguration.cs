@@ -138,6 +138,7 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
         }
 
         var solver = new SolverBackedRidePoolingPolicyOptions(
+            RidePoolingPolicyKind.RideBoundHardVector,
             ReadExecutionBudget(root.GetProperty("solverExecution")));
         return new C1RunnerConfiguration(
             contentHash, policyVersion, generation, solver, policies,

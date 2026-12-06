@@ -3,6 +3,7 @@ using RideBound.Algorithms.Candidates;
 using RideBound.Algorithms.Dispatch;
 using RideBound.Algorithms.Policies;
 using RideBound.Algorithms.Shareability;
+using RideBound.Application.Commitments;
 using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
@@ -43,9 +44,7 @@ public sealed partial class RunnerSession
     private readonly CapabilityRequirementProfile _requirements;
     private readonly RunnerExecutionMode _executionMode;
     private readonly OnlineEventMapper _onlineEventMapper;
-    private readonly RollingCostPolicy _rollingCostPolicy;
     private readonly CandidateGenerationOptions _candidateOptions;
-    private readonly RollingCostSolverConfiguration? _solverConfiguration;
     private readonly OrToolsCandidateSelectionSolver? _solver;
     private readonly C1RunnerConfiguration? _c1Configuration;
     private readonly DispatchStep? _commitmentDispatch;
@@ -67,41 +66,33 @@ public sealed partial class RunnerSession
         RunnerExecutionMode executionMode =
             RunnerExecutionMode.StructuralConformance,
         OnlineEventMapper? onlineEventMapper = null,
-        RollingCostPolicy? rollingCostPolicy = null,
         CandidateGenerationOptions? candidateOptions = null,
-        RollingCostSolverConfiguration? solverConfiguration = null,
         C1RunnerConfiguration? c1Configuration = null)
     {
         ArgumentNullException.ThrowIfNull(requirements);
-        if (solverConfiguration is not null && c1Configuration is not null)
-        {
-            throw new ArgumentException("Choose one online solver configuration.", nameof(c1Configuration));
-        }
-
-        if ((solverConfiguration is not null || c1Configuration is not null)
+        if (c1Configuration is not null
             && (executionMode != RunnerExecutionMode.OnlineRollingCost || candidateOptions is not null))
         {
             throw new ArgumentException(
                 "The solver configuration supplies the candidate options and requires online mode.",
-                nameof(solverConfiguration));
+                nameof(c1Configuration));
         }
 
         _requirements = requirements;
         _executionMode = executionMode;
         _onlineEventMapper = onlineEventMapper ?? new OnlineEventMapper();
-        _rollingCostPolicy = rollingCostPolicy ?? new RollingCostPolicy();
-        _solverConfiguration = solverConfiguration;
         _c1Configuration = c1Configuration;
-        _solver = solverConfiguration is null && c1Configuration is null
+        _solver = c1Configuration is null
             ? null
             : new OrToolsCandidateSelectionSolver();
+        var commitmentValidator = new CommitmentDecisionValidator();
         _commitmentDispatch = c1Configuration is null
             ? null
             : new DispatchStep(
-                new SolverBackedRidePoolingPolicy(_solver!),
+                new SolverBackedRidePoolingPolicy(_solver!, commitmentValidator: commitmentValidator),
+                commitmentValidator,
                 c1Configuration.ShadowAllocation is { } shadow ? new ShadowAllocator(shadow) : null);
         _candidateOptions = c1Configuration?.CandidateGeneration
-            ?? solverConfiguration?.CandidateGeneration
             ?? candidateOptions
             ?? new CandidateGenerationOptions(
                 maximumCandidatesPerVehicle: 10_000,

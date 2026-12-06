@@ -1,90 +1,84 @@
 using RideBound.Algorithms.Candidates;
-using RideBound.Algorithms.Commitments;
 using RideBound.Application.State;
 using RideBound.Domain.Common;
 using RideBound.Domain.Requests;
+using RideBound.Domain.Runs;
 using RideBound.Domain.Validation;
 
 namespace RideBound.Algorithms.Policies;
 
-internal static class SelectionApplier
+/// <summary>
+/// Checks a selected fleet plan against the physical rules and applies it to the reduced state.
+/// </summary>
+public static class SelectionApplier
 {
-    private static (InsertionCandidate? Donor, InsertionCandidate? Receiver, RollingCostWitness? Witness)
+    /// <summary>
+    /// The selected waiting-rider move (G2): null when no selected plan has a relocation role,
+    /// otherwise exactly one donor and one receiver of the same rider, the donor being the
+    /// rider's vehicle. Anything else is a malformed selection.
+    /// </summary>
+    internal static (WaitingRiderRelocation? Relocation, DecisionWitness? Witness)
         SelectedRelocation(OnlineState state, FleetSelection selection)
     {
-        var moves = selection.VehiclePlans
-            .Where(plan => plan.Candidate.RelocationRole is not null
-                || plan.Candidate.RelocatedRequestId is not null)
+        var donors = selection.VehiclePlans
+            .Where(plan => plan.Candidate.RelocationRole == RelocationRole.Donor)
             .ToArray();
-        if (moves.Length == 0)
+        var receivers = selection.VehiclePlans
+            .Where(plan => plan.Candidate.RelocationRole == RelocationRole.Receiver)
+            .ToArray();
+
+        if (donors.Length == 0 && receivers.Length == 0)
         {
-            return (null, null, null);
+            return (null, null);
         }
 
-        var donor = moves.FirstOrDefault(plan => plan.Candidate.RelocationRole == RelocationRole.Donor);
-        var receiver = moves.FirstOrDefault(plan => plan.Candidate.RelocationRole == RelocationRole.Receiver);
-        if (moves.Length != 2
-            || donor is null || receiver is null
-            || donor.VehicleId != donor.Candidate.VehicleId
-            || receiver.VehicleId != receiver.Candidate.VehicleId
-            || donor.VehicleId == receiver.VehicleId
-            || donor.Candidate.IsNoOp || receiver.Candidate.IsNoOp
-            || receiver.Candidate.NewRequestIds.Count != 0
-            || donor.Candidate.RelocatedRequestId is not RequestId rider
-            || receiver.Candidate.RelocatedRequestId != rider
-            || !state.Run.Requests.TryGetValue(rider, out var request)
-            || request.Lifecycle != RequestLifecycle.WaitingPickup
-            || request.AssignedVehicleId != donor.VehicleId)
+        if (donors.Length != 1
+            || receivers.Length != 1
+            || donors[0].Candidate.RelocatedRequestId is not RequestId requestId
+            || receivers[0].Candidate.RelocatedRequestId != requestId
+            || !state.Run.Requests.TryGetValue(requestId, out var request)
+            || request.AssignedVehicleId != donors[0].VehicleId
+            || receivers[0].VehicleId == donors[0].VehicleId)
         {
-            return (null, null, new RollingCostWitness(
-                RollingCostFailureCodes.SelectedCandidateInvalid,
-                "Select exactly one donor and one receiver of the same waiting rider."));
+            return (
+                null,
+                new DecisionWitness(
+                    DecisionFailureCodes.SelectedCandidateInvalid,
+                    "A selected relocation needs exactly one donor (the rider's vehicle) and one " +
+                    "receiver of the same waiting rider."));
         }
 
-        return (donor.Candidate, receiver.Candidate, null);
+        return (
+            new WaitingRiderRelocation(requestId, donors[0].VehicleId, receivers[0].VehicleId),
+            null);
     }
 
-    internal static RollingCostWitness? ValidateSelection(
+    internal static DecisionWitness? ValidateSelection(
         OnlineState state,
         FleetSelection selection,
         PhysicalPlanValidator validator)
     {
-        var (donor, receiver, witness) = SelectedRelocation(state, selection);
-        if (witness is not null)
-        {
-            return witness;
-        }
+        var (relocation, relocationWitness) = SelectedRelocation(state, selection);
 
-        var relocation = donor is null
-            ? null
-            : new WaitingRiderRelocation(
-                donor.RelocatedRequestId!.Value, donor.VehicleId, receiver!.VehicleId);
+        if (relocationWitness is not null)
+        {
+            return relocationWitness;
+        }
 
         foreach (var plan in selection.VehiclePlans)
         {
-            var isUnchanged = plan.Candidate.IsNoOp
-                && state.Run.Vehicles.TryGetValue(plan.VehicleId, out var vehicle)
-                && ReferenceEquals(vehicle.Route, plan.Candidate.Route);
-            var validation = isUnchanged
-                ? validator.ValidateWithExogenousRelief(
-                    state.Run,
-                    plan.VehicleId,
-                    plan.Candidate.Route,
-                    state.TravelTimes!,
-                    state.Run.SimulationTime)
-                : validator.Validate(
-                    new PhysicalValidationContext(
-                        state.Run,
-                        plan.VehicleId,
-                        plan.Candidate.Route,
-                        state.TravelTimes!,
-                        state.Run.SimulationTime,
-                        Relocation: relocation));
+            var validation = validator.ValidateWithExogenousRelief(
+                state.Run,
+                plan.VehicleId,
+                plan.Candidate.Route,
+                state.TravelTimes!,
+                state.Run.SimulationTime,
+                relocation);
 
             if (!validation.IsFeasible)
             {
-                return new RollingCostWitness(
-                    RollingCostFailureCodes.SelectedCandidateInvalid,
+                return new DecisionWitness(
+                    DecisionFailureCodes.SelectedCandidateInvalid,
                     validation.Witness!.Message);
             }
         }
@@ -92,29 +86,72 @@ internal static class SelectionApplier
         return null;
     }
 
-    internal static RollingCostDecisionResult ApplySelection(
-        OnlineState state,
+    /// <summary>
+    /// Applies a selection with one waiting-rider move: every changed route first (the donor
+    /// without the rider, the receiver with it), then the atomic reassignment, then the new
+    /// requests vehicle by vehicle, all in ordinal order.
+    /// </summary>
+    private static (RideBoundRun? Run, DecisionWitness? Witness) ApplyRelocatedSelection(
+        RideBoundRun run,
         FleetSelection selection,
-        IReadOnlyList<VehicleCandidateSet> generated,
-        bool searchIsComplete)
+        WaitingRiderRelocation relocation)
     {
-        var (donor, receiver, witness) = SelectedRelocation(state, selection);
-        if (witness is not null)
-        {
-            return RollingCostDecisionResult.Failure(witness);
-        }
+        var plans = selection.VehiclePlans
+            .OrderBy(value => value.VehicleId.Value, StringComparer.Ordinal)
+            .ToArray();
 
-        var run = state.Run;
-        if (donor is not null)
+        foreach (var plan in plans.Where(value => !value.Candidate.IsNoOp))
         {
-            var paired = CandidateStateApplicator.ApplyRelocationPair(run, donor, receiver!);
-            if (!paired.IsSuccess)
+            var route = run.UpdateVehicleRoute(plan.VehicleId, plan.Candidate.Route);
+
+            if (!route.IsSuccess)
             {
-                return ApplyFailure(paired.Failure!);
+                return (null, ApplyFailure(route.Failure!).Witness);
             }
 
-            run = paired.Value!;
+            run = route.Value!;
         }
+
+        var reassigned = run.ReassignWaitingRequest(relocation.RequestId, relocation.ReceiverVehicleId);
+
+        if (!reassigned.IsSuccess)
+        {
+            return (
+                null,
+                ApplyFailure(
+                    reassigned.Failure!).Witness);
+        }
+
+        run = reassigned.Value!;
+
+        foreach (var plan in plans)
+        {
+            foreach (var requestId in plan.Candidate.NewRequestIds.OrderBy(
+                         value => value.Value,
+                         StringComparer.Ordinal))
+            {
+                var accepted = run.AcceptRequest(requestId, plan.VehicleId);
+
+                if (!accepted.IsSuccess)
+                {
+                    return (
+                        null,
+                        ApplyFailure(accepted.Failure!).Witness);
+                }
+
+                run = accepted.Value!;
+            }
+        }
+
+        return (run, null);
+    }
+
+    internal static DispatchDecisionResult ApplySelection(
+        OnlineState state,
+        FleetSelection selection,
+        IReadOnlyList<VehicleCandidateSet> generated)
+    {
+        var run = state.Run;
         var selectedRequests = selection.VehiclePlans
             .SelectMany(value => value.Candidate.NewRequestIds)
             .ToHashSet();
@@ -126,16 +163,33 @@ internal static class SelectionApplier
             .SelectMany(value => value.PrunedCandidates)
             .OrderBy(value => value.CandidateId, StringComparer.Ordinal)
             .ToArray();
+        var (relocation, relocationWitness) = SelectedRelocation(state, selection);
 
-        foreach (var plan in selection.VehiclePlans.OrderBy(
-                     value => value.VehicleId.Value,
-                     StringComparer.Ordinal))
+        if (relocationWitness is not null)
         {
-            if (plan.Candidate.RelocationRole is not null)
+            return DispatchDecisionResult.Failure(relocationWitness);
+        }
+
+        if (relocation is not null)
+        {
+            var moved = ApplyRelocatedSelection(run, selection, relocation);
+
+            if (moved.Witness is not null)
             {
-                continue;
+                return DispatchDecisionResult.Failure(moved.Witness);
             }
 
+            run = moved.Run!;
+        }
+
+        // Without a move this loop applies each selected vehicle plan; with one, the plans were applied above.
+        foreach (var plan in (relocation is not null
+                         ? Array.Empty<SelectedVehiclePlan>()
+                         : selection.VehiclePlans)
+                     .OrderBy(
+                         value => value.VehicleId.Value,
+                         StringComparer.Ordinal))
+        {
             if (!plan.Candidate.IsNoOp)
             {
                 var route = run.UpdateVehicleRoute(
@@ -144,7 +198,8 @@ internal static class SelectionApplier
 
                 if (!route.IsSuccess)
                 {
-                    return ApplyFailure(route.Failure!);
+                    return ApplyFailure(
+                        route.Failure!);
                 }
 
                 run = route.Value!;
@@ -158,7 +213,8 @@ internal static class SelectionApplier
 
                 if (!accepted.IsSuccess)
                 {
-                    return ApplyFailure(accepted.Failure!);
+                    return ApplyFailure(
+                        accepted.Failure!);
                 }
 
                 run = accepted.Value!;
@@ -181,7 +237,7 @@ internal static class SelectionApplier
                     new RequestDecisionAction(
                         request.Id,
                         RequestDecisionOutcome.Accepted,
-                        RollingCostReasonCodes.Accepted,
+                        DispatchReasonCodes.Accepted,
                         selectedPlan.VehicleId,
                         selectedPlan.Candidate.CandidateId));
                 continue;
@@ -193,7 +249,7 @@ internal static class SelectionApplier
                     new RequestDecisionAction(
                         request.Id,
                         RequestDecisionOutcome.Deferred,
-                        RollingCostReasonCodes.FleetSelectionConflict));
+                        DispatchReasonCodes.FleetSelectionConflict));
                 continue;
             }
 
@@ -201,7 +257,7 @@ internal static class SelectionApplier
                 .Where(value => value.NewRequestIds.Contains(request.Id))
                 .ToArray();
 
-            if (!searchIsComplete || relatedPrunes.Length == 0)
+            if (relatedPrunes.Length == 0)
             {
                 actions.Add(
                     new RequestDecisionAction(
@@ -226,31 +282,36 @@ internal static class SelectionApplier
                     FindRejectionReason(request.Id, relatedPrunes)));
         }
 
-        return RollingCostDecisionResult.Success(
-            new RollingCostDecision(
+        return DispatchDecisionResult.Success(
+            new DispatchDecision(
                 state with { Run = run },
                 selection.VehiclePlans,
-                actions.AsReadOnly(),
-                pruned,
-                selection.AcceptedRequestCount,
-                selection.OperationalCost));
+                actions.AsReadOnly()));
     }
 
     private static string FindRejectionReason(
         RequestId requestId,
         IReadOnlyList<CandidatePruneWitness> pruned)
     {
-        var witness = pruned
+        var reasonCodes = pruned
             .Where(value => value.NewRequestIds.Contains(requestId))
-            .OrderBy(
-                value => value.NewRequestIds.Count == 1 ? 0 : 1)
-            .ThenBy(value => value.CandidateId, StringComparer.Ordinal)
-            .FirstOrDefault();
+            .SelectMany(
+                value => value.CommitmentWitnesses is { Count: > 0 }
+                    ? value.CommitmentWitnesses.Select(witness => witness.Code)
+                    : [value.Code])
+            .Distinct(StringComparer.Ordinal)
+            .Take(2)
+            .ToArray();
 
-        return witness?.Code ?? RollingCostReasonCodes.NoFeasibleInsertion;
+        return reasonCodes.Length == 1
+            ? reasonCodes[0]
+            : DispatchReasonCodes.NoFeasibleInsertion;
     }
 
-    private static RollingCostDecisionResult ApplyFailure(DomainFailure failure) =>
-        RollingCostDecisionResult.Failure(
-            new RollingCostWitness(RollingCostFailureCodes.DecisionApplyFailed, failure.Message));
+    private static DispatchDecisionResult ApplyFailure(
+        DomainFailure failure) =>
+        DispatchDecisionResult.Failure(
+            new DecisionWitness(
+                DecisionFailureCodes.DecisionApplyFailed,
+                failure.Message));
 }

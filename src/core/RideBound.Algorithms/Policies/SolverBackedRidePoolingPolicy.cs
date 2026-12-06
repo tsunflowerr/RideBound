@@ -7,45 +7,56 @@ using RideBound.Domain.Validation;
 
 namespace RideBound.Algorithms.Policies;
 
+public enum RidePoolingPolicyKind
+{
+    RideBoundHardVector,
+}
+
+public static class RidePoolingPolicyRegistry
+{
+    public const string RideBoundHardVector = "ridebound-hard-vector";
+
+    public static bool TryParse(
+        string? policyId,
+        out RidePoolingPolicyKind policyKind)
+    {
+        policyKind = policyId switch
+        {
+            RideBoundHardVector => RidePoolingPolicyKind.RideBoundHardVector,
+            _ => default,
+        };
+        return policyId is RideBoundHardVector;
+    }
+}
+
 public sealed record SolverBackedRidePoolingPolicyOptions
 {
-    public SolverBackedRidePoolingPolicyOptions(DeterministicCandidateSelectionExecutionBudget executionBudget)
+    public SolverBackedRidePoolingPolicyOptions(
+        RidePoolingPolicyKind policyKind,
+        DeterministicCandidateSelectionExecutionBudget executionBudget)
     {
         ArgumentNullException.ThrowIfNull(executionBudget);
+
+        if (!Enum.IsDefined(policyKind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(policyKind));
+        }
+
+        PolicyKind = policyKind;
         ExecutionBudget = executionBudget;
     }
+
+    public RidePoolingPolicyKind PolicyKind { get; }
 
     public DeterministicCandidateSelectionExecutionBudget ExecutionBudget { get; }
 }
 
-/// <summary>Proposed fleet decision with validated state and publications. The caller controls publication.</summary>
-public sealed record SolverBackedPolicyDecision(
-    RollingCostDecision Decision,
-    CommitmentDecisionValidationResult CommitmentValidation);
-
-public sealed record SolverBackedPolicyDecisionResult
-{
-    private SolverBackedPolicyDecisionResult(
-        SolverBackedPolicyDecision? decision,
-        RollingCostWitness? witness)
-    {
-        Decision = decision;
-        Witness = witness;
-    }
-
-    public bool IsSuccess => Decision is not null;
-
-    public SolverBackedPolicyDecision? Decision { get; }
-
-    public RollingCostWitness? Witness { get; }
-
-    public static SolverBackedPolicyDecisionResult Success(
-        SolverBackedPolicyDecision decision) => new(decision, null);
-
-    public static SolverBackedPolicyDecisionResult Failure(
-        RollingCostWitness witness) => new(null, witness);
-}
-
+/// <summary>
+/// Production policy path for C1. It generates the shared physical
+/// candidate set once, performs only the named mechanism gate/assessment, maps
+/// the exact hierarchy to the solver port, and independently validates every
+/// solver or fallback fleet selection before returning it to Runner.
+/// </summary>
 public sealed class SolverBackedRidePoolingPolicy
 {
     private readonly InsertionCandidateGenerator _generator;
@@ -67,13 +78,12 @@ public sealed class SolverBackedRidePoolingPolicy
         _physicalValidator = new PhysicalPlanValidator();
     }
 
-    public SolverBackedPolicyDecisionResult Decide(
+    public DispatchDecisionResult Decide(
         CommitmentMechanismContext context,
         CandidateGenerationOptions generationOptions,
         SolverBackedRidePoolingPolicyOptions policyOptions)
     {
         ArgumentNullException.ThrowIfNull(context);
-
         ArgumentNullException.ThrowIfNull(generationOptions);
         ArgumentNullException.ThrowIfNull(policyOptions);
 
@@ -83,85 +93,139 @@ public sealed class SolverBackedRidePoolingPolicy
 
         if (!generated.IsSuccess)
         {
-            return SolverBackedPolicyDecisionResult.Failure(
-                CommitmentMechanismPolicies.GenerationFailure(generated.Witness!));
+            return PolicyDecisionSteps.GenerationFailure(generated.Witness!);
         }
 
-        var validationWork = generated.VehicleCandidates!.Sum(set => (long)set.Candidates.Count);
-        var accounting = RollingCostPolicy.CreateAccounting(
-            generated.Diagnostics!, policyOptions.ExecutionBudget, validationWork);
-        if (!accounting.IsSuccess)
-        {
-            return SolverBackedPolicyDecisionResult.Failure(
-                new RollingCostWitness(
-                    accounting.Failure!.Code,
-                    accounting.Failure.Message));
-        }
-
+        // The C1 hard gate keeps only the candidates the commitment validator accepts.
+        // Every generated candidate counts as validation work.
         var assessed = _hardAssessor.AssessAndFilter(
-            context, generated.VehicleCandidates!);
+            context,
+            generated.VehicleCandidates!);
+
         if (!assessed.IsSuccess)
         {
             return AssessmentFailure(assessed.Witness!);
         }
 
         var candidates = assessed.Batch!.FeasibleCandidateSets;
-        var validator = new FullFleetValidator(
-            context, candidates, true,
-            _commitmentValidator, _physicalValidator);
+        var validationWorkUnits = CountCandidates(generated.VehicleCandidates!);
+        var accounting = CreateAccounting(
+            generated.Diagnostics!,
+            validationWorkUnits,
+            policyOptions.ExecutionBudget);
 
-        if (candidates.Count == 0)
+        if (!accounting.IsSuccess)
         {
-            var validation = validator.Validate(new FleetSelection([], 0, 0));
-            return validation.IsValid
-                ? Success(validator, generated.Diagnostics!, null)
-                : SolverBackedPolicyDecisionResult.Failure(
-                    new RollingCostWitness(validation.ReasonCode!, validation.Message!));
+            return DispatchDecisionResult.Failure(
+                new DecisionWitness(
+                    accounting.Failure!.Code,
+                    accounting.Failure.Message));
         }
 
-        var selected = _selector.SelectCoupled(
-            candidates, policyOptions.ExecutionBudget, accounting.Value!, validator);
-        return selected.IsSuccess
-            ? Success(validator, generated.Diagnostics!, selected.Selection!.Execution)
-            : SolverBackedPolicyDecisionResult.Failure(selected.Witness!);
+        var validator = new FullFleetValidator(
+            context,
+            candidates,
+            _commitmentValidator,
+            _physicalValidator);
+        var selected = _selector.Select(
+            candidates,
+            policyOptions.ExecutionBudget,
+            accounting.Value!,
+            validator,
+            assessed.Batch.Assessments);
+
+        if (!selected.IsSuccess)
+        {
+            return DispatchDecisionResult.Failure(selected.Witness!);
+        }
+
+        var finished = PolicyDecisionSteps.Finish(
+            context,
+            candidates,
+            FleetSelectionResult.Success(selected.Selection!.Selection));
+
+        if (!finished.IsSuccess)
+        {
+            return finished;
+        }
+
+        return DispatchDecisionResult.Success(
+            finished.Decision! with
+            {
+                SelectionExecution = selected.Selection.Execution,
+                GenerationDiagnostics = generated.Diagnostics,
+            });
     }
 
-    private static SolverBackedPolicyDecisionResult Success(
-        FullFleetValidator validator,
-        CandidateGenerationDiagnostics diagnostics,
-        CandidateSelectionExecutionResult? execution) =>
-        SolverBackedPolicyDecisionResult.Success(
-            new SolverBackedPolicyDecision(
-                validator.Decision! with
-                {
-                    SelectionExecution = execution,
-                    GenerationDiagnostics = diagnostics,
-                },
-                validator.CommitmentValidation!));
+    private static DomainResult<CandidateSelectionPreSolveAccounting>
+        CreateAccounting(
+            CandidateGenerationDiagnostics diagnostics,
+            long validationWorkUnits,
+            DeterministicCandidateSelectionExecutionBudget budget)
+    {
+        // G2 work (null losses when off) is charged to the same generation budget.
+        var generationWork = SaturatingSum(
+            diagnostics.VehicleLosses
+                .Select(value => value.ExplorationWorkUnits)
+                .Concat((diagnostics.RelocationLosses ?? []).Select(value => value.WorkUnits)));
+        return CandidateSelectionPreSolveAccounting.Create(
+            budget,
+            generationWork,
+            validationWorkUnits);
+    }
 
-    private static SolverBackedPolicyDecisionResult AssessmentFailure(
+    private static long CountCandidates(
+        IReadOnlyList<VehicleCandidateSet> candidates) =>
+        SaturatingSum(candidates.Select(value => (long)value.Candidates.Count));
+
+    private static long SaturatingSum(IEnumerable<long> values)
+    {
+        var sum = 0L;
+
+        foreach (var value in values)
+        {
+            if (value > DomainLimits.MaxCanonicalInteger - sum)
+            {
+                return DomainLimits.MaxCanonicalInteger;
+            }
+
+            sum += value;
+        }
+
+        return sum;
+    }
+
+    private static DispatchDecisionResult AssessmentFailure(
         CommitmentAssessmentWitness witness) =>
-        SolverBackedPolicyDecisionResult.Failure(
-            new RollingCostWitness(
-                "COMMITMENT_ASSESSMENT_FAILED",
+        DispatchDecisionResult.Failure(
+            new DecisionWitness(
+                DecisionFailureCodes.CommitmentAssessmentFailed,
                 witness.Message));
 
     private sealed class FullFleetValidator(
         CommitmentMechanismContext context,
         IReadOnlyList<VehicleCandidateSet> candidates,
-        bool searchIsComplete,
         CommitmentDecisionValidator commitmentValidator,
         PhysicalPlanValidator physicalValidator) : IFleetSelectionValidator
     {
-        public RollingCostDecision? Decision { get; private set; }
-        public CommitmentDecisionValidationResult? CommitmentValidation { get; private set; }
-
         public CandidateSelectionValidationResult Validate(FleetSelection selection)
         {
-            Decision = null;
-            CommitmentValidation = null;
-            var applied = CommitmentMechanismPolicies.ValidateAndApply(
-                context.ReducedState, selection, candidates, searchIsComplete, physicalValidator);
+            var physicalFailure = SelectionApplier.ValidateSelection(
+                context.ReducedState,
+                selection,
+                physicalValidator);
+
+            if (physicalFailure is not null)
+            {
+                return CandidateSelectionValidationResult.Invalid(
+                    physicalFailure.Code,
+                    physicalFailure.Message);
+            }
+
+            var applied = SelectionApplier.ApplySelection(
+                context.ReducedState,
+                selection,
+                candidates);
 
             if (!applied.IsSuccess)
             {
@@ -178,16 +242,11 @@ public sealed class SolverBackedRidePoolingPolicy
                     context.Policies,
                     context.PublicationScope,
                     context.SourceEventSequence));
-            if (!validated.IsValid)
-            {
-                return CandidateSelectionValidationResult.Invalid(
+            return validated.IsValid
+                ? CandidateSelectionValidationResult.Valid()
+                : CandidateSelectionValidationResult.Invalid(
                     validated.Witnesses[0].Code,
                     validated.Witnesses[0].Message);
-            }
-
-            Decision = applied.Decision;
-            CommitmentValidation = validated;
-            return CandidateSelectionValidationResult.Valid();
         }
     }
 }

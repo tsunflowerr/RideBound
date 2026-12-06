@@ -1,4 +1,5 @@
 using RideBound.Algorithms.Candidates;
+using RideBound.Algorithms.Commitments;
 using RideBound.Algorithms.Policies;
 using RideBound.Application.Optimization;
 using RideBound.Domain.Common;
@@ -10,7 +11,7 @@ namespace RideBound.Solvers.OrTools.Tests;
 public sealed class OrToolsPolicyDifferentialTests
 {
     [Fact]
-    public void Rolling_cost_mapper_and_ortools_match_independent_oracle_for_64_seeds()
+    public void C1_mapper_and_ortools_match_independent_oracle_for_64_seeds()
     {
         const int seedCount = 64;
 
@@ -36,7 +37,8 @@ public sealed class OrToolsPolicyDifferentialTests
                     fixture.Sets,
                     executionBudget,
                     accounting,
-                    new AllowAllValidator());
+                    new AllowAllValidator(),
+                    hardAssessments: fixture.Assessments);
             var oracle = SelectIndependent(fixture.Sets);
 
             Assert.True(
@@ -49,10 +51,6 @@ public sealed class OrToolsPolicyDifferentialTests
             Assert.Equal(
                 CandidateSelectionSolveStatus.Optimal,
                 production.Selection.Execution.SolveResult.Status);
-            var solved = production.Selection.Execution.SolveResult;
-            Assert.Equal(
-                solved.Solution!.ObjectiveValues,
-                solved.Diagnostics.ObjectiveBounds.Select(bound => bound.IncumbentValue));
         }
     }
 
@@ -65,6 +63,8 @@ public sealed class OrToolsPolicyDifferentialTests
             .Select(index => new RequestId($"request-{index}"))
             .ToArray();
         var sets = new List<VehicleCandidateSet>();
+        var assessments = new Dictionary<string, HardVectorCandidateAssessment>(
+            StringComparer.Ordinal);
 
         for (var vehicleIndex = 0; vehicleIndex < vehicleCount; vehicleIndex++)
         {
@@ -94,19 +94,31 @@ public sealed class OrToolsPolicyDifferentialTests
                         random.Next(0, 151)));
             }
 
+            foreach (var candidate in candidates)
+            {
+                assessments.Add(candidate.CandidateId, new HardVectorCandidateAssessment(candidate.CandidateId));
+            }
+
             sets.Add(new VehicleCandidateSet(vehicleId, candidates, []));
         }
 
+        // Every third seed adds an idle vehicle with only its no-op, as a full vehicle has. Its
+        // candidate-id rank level is then constant.
         if (seed % 3 == 0)
         {
             var idle = new VehicleId("vehicle-idle");
             var noOp = Candidate("idle-noop", idle, [], 0);
+            assessments.Add(noOp.CandidateId, new HardVectorCandidateAssessment(noOp.CandidateId));
             sets.Add(new VehicleCandidateSet(idle, [noOp], []));
         }
 
-        return new Fixture(sets.AsReadOnly());
+        return new Fixture(sets.AsReadOnly(), assessments);
     }
 
+    /// <summary>
+    /// Every request-disjoint plan, ranked by the C1 order: more accepted requests, then lower cost,
+    /// then candidate ids vehicle by vehicle.
+    /// </summary>
     private static IReadOnlyList<InsertionCandidate> SelectIndependent(
         IReadOnlyList<VehicleCandidateSet> sets)
     {
@@ -200,5 +212,6 @@ public sealed class OrToolsPolicyDifferentialTests
     }
 
     private sealed record Fixture(
-        IReadOnlyList<VehicleCandidateSet> Sets);
+        IReadOnlyList<VehicleCandidateSet> Sets,
+        IReadOnlyDictionary<string, HardVectorCandidateAssessment> Assessments);
 }

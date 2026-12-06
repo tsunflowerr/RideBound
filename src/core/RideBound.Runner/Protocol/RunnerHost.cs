@@ -29,7 +29,6 @@ public static class RunnerHost
         int maximumLineBytes = NdjsonReader.DefaultMaximumLineBytes,
         RunnerExecutionMode executionMode =
             RunnerExecutionMode.StructuralConformance,
-        RollingCostSolverConfiguration? solverConfiguration = null,
         C1RunnerConfiguration? c1Configuration = null)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -41,7 +40,6 @@ public static class RunnerHost
         var session = new RunnerSession(
             RunnerDefaults.CapabilityRequirements,
             executionMode,
-            solverConfiguration: solverConfiguration,
             c1Configuration: c1Configuration);
 
         while (true)

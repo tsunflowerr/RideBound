@@ -258,4 +258,12 @@ public sealed class C1RunnerConfiguration : ICommitmentPolicyProvider
 
         return locks;
     }
+
+    private static JsonElement.ArrayEnumerator Array(JsonElement element, string name)
+    {
+        var array = element.GetProperty(name);
+        return array.ValueKind == JsonValueKind.Array
+            ? array.EnumerateArray()
+            : throw new InvalidDataException($"{name} must be an array.");
+    }
 }

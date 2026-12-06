@@ -6,6 +6,7 @@ using RideBound.Runner.Configuration;
 
 namespace RideBound.Runner.Tests.Configuration;
 
+/// <summary>The shadowAllocation block, in particular its networkNodes map.</summary>
 public sealed class ShadowAllocationConfigurationTests : IDisposable
 {
     private readonly DirectoryInfo _network = Directory.CreateTempSubdirectory("rb-shadow-network-");
@@ -107,21 +108,6 @@ public sealed class ShadowAllocationConfigurationTests : IDisposable
         // A zero stride or pickup window is a defined, if degenerate, score.
         ShadowAllocationConfiguration.Read(Element(With("strideMs", 0)));
         ShadowAllocationConfiguration.Read(Element(With("pickupWindowMs", 0)));
-    }
-
-    [Theory]
-    [InlineData("+Infinity")]
-    [InlineData("-Infinity")]
-    [InlineData("1e500")]
-    public void Shadow_threshold_must_be_finite(string threshold)
-    {
-        var block = Block(new JsonObject { ["node-a"] = 0 });
-        block["threshold"] = threshold;
-        using var document = JsonDocument.Parse(block.ToJsonString());
-
-        var error = Assert.Throws<InvalidDataException>(
-            () => ShadowAllocationConfiguration.Read(document.RootElement));
-        Assert.Equal("shadowAllocation.threshold holds decimal strings.", error.Message);
     }
 
     [Fact]

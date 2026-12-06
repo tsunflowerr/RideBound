@@ -32,6 +32,7 @@ public sealed class NdjsonWriter
         await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Writes a response that is already canonical bytes, part by part.</summary>
     public async ValueTask WriteAsync(
         StreamedResponse response,
         CancellationToken cancellationToken = default)

@@ -12,7 +12,8 @@
 *.yaml text eol=lf
 *.slnx text eol=lf
 
-# Canonical fixtures and NDJSON transcripts use their committed bytes.
+# Test assets compared byte for byte (golden vectors, transcripts, recorded stdout): never convert line endings.
 core/protocol/fixtures/** -text
 *.ndjson -text
 *.hex -text
+core/tests/RideBound.Runner.Tests/Final/Fixtures/** -text

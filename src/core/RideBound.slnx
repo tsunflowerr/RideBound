@@ -9,11 +9,11 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/RideBound.Algorithms.Tests/RideBound.Algorithms.Tests.csproj" />
-    <Project Path="tests/RideBound.Application.Tests/RideBound.Application.Tests.csproj" />
-    <Project Path="tests/RideBound.Runner.Tests/RideBound.Runner.Tests.csproj" />
-    <Project Path="tests/RideBound.Contracts.Tests/RideBound.Contracts.Tests.csproj" />
     <Project Path="tests/RideBound.ArchitectureTests/RideBound.ArchitectureTests.csproj" />
+    <Project Path="tests/RideBound.Application.Tests/RideBound.Application.Tests.csproj" />
+    <Project Path="tests/RideBound.Contracts.Tests/RideBound.Contracts.Tests.csproj" />
     <Project Path="tests/RideBound.Domain.Tests/RideBound.Domain.Tests.csproj" />
+    <Project Path="tests/RideBound.Runner.Tests/RideBound.Runner.Tests.csproj" />
     <Project Path="tests/RideBound.Solvers.OrTools.Tests/RideBound.Solvers.OrTools.Tests.csproj" />
   </Folder>
 </Solution>

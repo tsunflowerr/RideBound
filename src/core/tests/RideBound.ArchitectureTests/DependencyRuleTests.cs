@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using RideBound.Tests;
 
 namespace RideBound.ArchitectureTests;
 
@@ -26,7 +27,13 @@ public sealed class DependencyRuleTests
     [Fact]
     public void Project_references_follow_clean_architecture()
     {
-        var projectFiles = GetProductionProjectFiles();
+        var repositoryRoot = TestPaths.Root();
+        var projectFiles = FindSourceProjectFiles(repositoryRoot);
+
+        // The lookup must find every project of the policy, so that none is skipped below.
+        Assert.Equal(
+            AllowedReferences.Keys.Order(StringComparer.Ordinal),
+            projectFiles.Select(path => Path.GetFileNameWithoutExtension(path)).Order(StringComparer.Ordinal));
 
         var failures = new List<string>();
 
@@ -82,7 +89,7 @@ public sealed class DependencyRuleTests
     [Fact]
     public void Domain_and_application_do_not_contain_framework_dependencies()
     {
-        var coreRoot = FindCoreRoot();
+        var repositoryRoot = TestPaths.Root();
         var forbiddenTerms = new[]
         {
             "OptiGo",
@@ -97,7 +104,7 @@ public sealed class DependencyRuleTests
 
         foreach (var projectName in new[] { "RideBound.Domain", "RideBound.Application" })
         {
-            var projectDirectory = Path.Combine(coreRoot, projectName);
+            var projectDirectory = Path.Combine(repositoryRoot, projectName);
 
             var sourceFiles = Directory
                 .GetFiles(projectDirectory, "*.cs", SearchOption.AllDirectories)
@@ -112,7 +119,7 @@ public sealed class DependencyRuleTests
                     if (source.Contains(forbiddenTerm, StringComparison.Ordinal))
                     {
                         failures.Add(
-                            $"{Path.GetRelativePath(coreRoot, sourceFile)} contains " +
+                            $"{Path.GetRelativePath(repositoryRoot, sourceFile)} contains " +
                             $"forbidden dependency term '{forbiddenTerm}'.");
                     }
                 }
@@ -125,7 +132,8 @@ public sealed class DependencyRuleTests
     [Fact]
     public void OrTools_package_is_pinned_only_in_the_solver_adapter()
     {
-        var projects = GetProductionProjectFiles();
+        var repositoryRoot = TestPaths.Root();
+        var projects = FindSourceProjectFiles(repositoryRoot);
         var references = projects
             .Select(
                 path => new
@@ -152,16 +160,40 @@ public sealed class DependencyRuleTests
         Assert.Equal("9.15.6755", Assert.Single(solver.Packages));
     }
 
-    private static IEnumerable<string> GetProductionProjectFiles() =>
-        Directory.EnumerateDirectories(FindCoreRoot(), "RideBound.*")
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.csproj"));
+    [Fact]
+    public void Solver_neutral_port_is_defined_inside_application_source_boundary()
+    {
+        var repositoryRoot = TestPaths.Root();
+        var portFile = Path.Combine(
+            repositoryRoot,
+            "RideBound.Application",
+            "Optimization",
+            "CandidateSelectionSolver.cs");
+
+        Assert.True(File.Exists(portFile), "Application solver port is missing.");
+        Assert.Contains(
+            "public interface ICandidateSelectionSolver",
+            File.ReadAllText(portFile),
+            StringComparison.Ordinal);
+    }
 
     private static string FindProjectFile(string projectName)
     {
         return Path.Combine(
-            FindCoreRoot(),
+            TestPaths.Root(),
             projectName,
             $"{projectName}.csproj");
+    }
+
+    // The source projects sit next to tests/ in the solution folder; the test projects are not checked.
+    private static string[] FindSourceProjectFiles(string repositoryRoot)
+    {
+        var testsDirectory = Path.Combine(repositoryRoot, "tests") + Path.DirectorySeparatorChar;
+
+        return Directory
+            .GetFiles(repositoryRoot, "*.csproj", SearchOption.AllDirectories)
+            .Where(path => !path.StartsWith(testsDirectory, StringComparison.Ordinal))
+            .ToArray();
     }
 
     private static bool IsBuildOutput(string path)
@@ -187,25 +219,7 @@ public sealed class DependencyRuleTests
     private static string GetProjectName(string projectReference)
     {
         var normalized = projectReference.Replace('\\', '/');
-        var filename = normalized.Split('/')[^1];
-        return Path.GetFileNameWithoutExtension(filename);
-    }
-
-    private static string FindCoreRoot()
-    {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-
-        while (current is not null)
-        {
-            if (File.Exists(Path.Combine(current.FullName, "RideBound.slnx")))
-            {
-                return current.FullName;
-            }
-
-            current = current.Parent;
-        }
-
-        throw new DirectoryNotFoundException(
-            "Could not find the RideBound core root.");
+        var fileName = normalized[(normalized.LastIndexOf('/') + 1)..];
+        return Path.GetFileNameWithoutExtension(fileName);
     }
 }

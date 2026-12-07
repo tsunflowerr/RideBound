@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/tsunflowerr/RideBound/main/src/core/protocol/schemas/v1/commitment-certificate-body.schema.json",
+  "$id": "https://raw.githubusercontent.com/tsunflowerr/RideBound/main/benchmarks/schemas/v1/commitment-certificate-body.schema.json",
   "title": "RideBound commitment certificate body v1",
   "type": "object",
   "required": [

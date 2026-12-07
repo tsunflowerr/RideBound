@@ -1,0 +1,905 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RideBound.Algorithms.Policies;
+using RideBound.Application.Optimization;
+using RideBound.Contracts.Protocol;
+using RideBound.Contracts.Serialization;
+using RideBound.Contracts.Tests.Fixtures;
+using RideBound.Runner.Configuration;
+using RideBound.Runner.Protocol;
+using RideBound.Tests;
+
+namespace RideBound.Runner.Tests.Online;
+
+public sealed class Wp4RunnerIntegrationTests
+{
+    /// <summary>The final runs' argument vector (Final/FinalRuns.cs), which ends with
+    /// <c>--maximum-line-bytes 1073741824</c>, run in the folder its relative paths point into.</summary>
+    [Fact]
+    public async Task Cli_explicit_line_budget_accepts_a_bounded_frame_above_legacy_default()
+    {
+        var startInfo = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Final.FinalRuns.FixtureDirectory,
+        };
+        startInfo.ArgumentList.Add(
+            Path.Combine(AppContext.BaseDirectory, "RideBound.Runner.dll"));
+
+        foreach (var argument in Final.FinalRuns.Get("FS-G2-SHRC71-CL.light-v1").Arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo);
+        Assert.NotNull(process);
+        var oversizedForLegacy = "{\"padding\":\""
+            + new string('x', 1_100_000)
+            + "\"}\n";
+        Assert.True(Encoding.UTF8.GetByteCount(oversizedForLegacy) > NdjsonReader.DefaultMaximumLineBytes);
+        await process.StandardInput.WriteAsync(oversizedForLegacy);
+        process.StandardInput.Close();
+        var stdout = await process.StandardOutput.ReadToEndAsync();
+        var stderr = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        Assert.Equal(0, process.ExitCode);
+        Assert.Contains("SCHEMA_VALIDATION_FAILED", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("MESSAGE_TOO_LARGE", stderr, StringComparison.Ordinal);
+        using var response = JsonDocument.Parse(stdout.Trim());
+        Assert.Equal(
+            "error",
+            response.RootElement.GetProperty("messageType").GetString());
+        Assert.Equal(
+            "SCHEMA_VALIDATION_FAILED",
+            response.RootElement.GetProperty("payload")
+                .GetProperty("code")
+                .GetString());
+    }
+
+    /// <summary>The final runs' argument vector and files (Final/FinalRuns.cs), run in the folder its relative paths
+    /// point into, with the run's hello, its initializeRun (bound to the shipped files) and its first event batch.
+    /// The three answers are the recorded ones (the recording has a checkpoint answer before the decision).</summary>
+    [Fact]
+    public async Task Wp4_cli_runs_real_child_process_with_bound_configuration()
+    {
+        var run = Final.FinalRuns.Get("FS-G2-SHRC71-CL.light-v1");
+        var scenario = Final.FinalRuns.ScenarioLines(run);
+        var lines = new[]
+        {
+            scenario.Single(line => Final.RunnerProcess.MessageType(line) == "hello"),
+            scenario.Single(line => Final.RunnerProcess.MessageType(line) == "initializeRun"),
+            scenario.First(line => Final.RunnerProcess.MessageType(line) == "eventBatch"),
+        };
+        var startInfo = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Final.FinalRuns.FixtureDirectory,
+        };
+        startInfo.ArgumentList.Add(
+            Path.Combine(AppContext.BaseDirectory, "RideBound.Runner.dll"));
+
+        foreach (var argument in run.Arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo);
+        Assert.NotNull(process);
+        await process.StandardInput.WriteAsync(
+            string.Join('\n', lines) + "\n");
+        process.StandardInput.Close();
+        var stdout = await process.StandardOutput.ReadToEndAsync();
+        var stderr = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        Assert.Equal(0, process.ExitCode);
+        Assert.Equal(string.Empty, stderr);
+        var responses = stdout.Split(
+            ['\r', '\n'],
+            StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, responses.Length);
+        using var decision = JsonDocument.Parse(responses[2]);
+        Assert.Equal(
+            "completed",
+            decision.RootElement.GetProperty("payload")
+                .GetProperty("solver")
+                .GetProperty("status")
+                .GetString());
+        var recorded = Final.FinalRuns.RecordedLines(run);
+        Assert.Equal(new[] { recorded[0], recorded[1], recorded[3] }, responses);
+    }
+
+    [Fact]
+    public void OrTools_policy_is_manifest_bound_hashed_retried_and_ack_committed()
+    {
+        var setup = CreateSession(FinalWp4Configuration());
+        var batch = ReadFixture("wp2/valid-bootstrap-event-batch.json");
+
+        var firstResponse = setup.Session.Process(batch).Response!;
+        var retryResponse = setup.Session.Process(batch).Response!;
+        var first = DecisionPayloadCodec.Decode(firstResponse.Payload);
+
+        Assert.True(first.IsSuccess, first.Error?.Message);
+        Assert.Equal(SolverStatus.Completed, first.Value!.Solver.Status);
+        Assert.Null(first.Value.Solver.ExecutionEvidence);
+        Assert.Equal(CertificateStatus.Produced, first.Value.Certificate.Status);
+        Assert.Contains(
+            first.Value.Actions,
+            action => action.GetProperty("decisionType").GetString()
+                == "requestAccepted");
+        Assert.Equal(
+            CanonicalJson.Serialize(firstResponse),
+            CanonicalJson.Serialize(retryResponse));
+        Assert.Equal(0, setup.Session.AppliedEpoch);
+
+        var wrong = setup.Session.Process(
+            DecisionApplied(2, 1_000, first.Value.DecisionHash.Value));
+        Assert.Equal("error", wrong.Response?.MessageType.Value);
+        Assert.Equal(0, setup.Session.AppliedEpoch);
+
+        var applied = setup.Session.Process(
+            DecisionApplied(1, 1_000, first.Value.DecisionHash.Value));
+        Assert.Null(applied.Response);
+        Assert.Equal(1, setup.Session.AppliedEpoch);
+
+        // The final configuration opens the promise at booking confirmation: the accepted request enters the
+        // commitment ledger with the decision that answers the booking, and only once that decision is acknowledged.
+        Assert.Empty(setup.Session.CommittedOnlineState!.Commitments.Histories);
+        var booking = DecisionPayloadCodec.Decode(
+            setup.Session.Process(
+                Encoding.UTF8.GetBytes(
+                    """
+                    {"schemaVersion":"1.0.0","messageType":"eventBatch","runId":"wp2-run-001",
+                     "scenarioId":"wp2-two-epoch-small","epochId":2,"simTimeMs":1000,
+                     "payload":{"events":[{"eventSeq":4,"eventType":"bookingConfirmed","payload":{"requestId":"r-1"}}]}}
+                    """)).Response!.Payload);
+        Assert.True(booking.IsSuccess, booking.Error?.Message);
+        Assert.Empty(setup.Session.CommittedOnlineState!.Commitments.Histories);
+        Assert.Null(setup.Session.Process(
+            DecisionApplied(2, 1_000, booking.Value!.DecisionHash.Value)).Response);
+        Assert.Equal(2, setup.Session.AppliedEpoch);
+        Assert.Single(setup.Session.CommittedOnlineState!.Commitments.Histories);
+    }
+
+    [Fact]
+    public void Booking_confirmation_C1_ranks_each_vehicle_scope_before_fleet_validation()
+    {
+        var commitment = CommitmentConfiguration();
+        var wp4 = HardVectorConfiguration(commitment);
+        var setup = CreateSession(
+            wp4,
+            commitmentConfiguration: commitment);
+        var bootstrap = JsonNode.Parse(
+            FixtureLoader.ReadUtf8("wp2/valid-bootstrap-event-batch.json"))!;
+        var events = bootstrap["payload"]!["events"]!.AsArray();
+        var secondVehicle = events[2]!.DeepClone();
+        secondVehicle["eventSeq"] = 4;
+        secondVehicle["payload"]!["vehicle"]!["vehicleId"] = "v-2";
+        secondVehicle["payload"]!["vehicle"]!["route"]!["mutableSuffix"] =
+            new JsonArray();
+        events.Add(secondVehicle);
+
+        var offerResponse = setup.Session.Process(
+            Encoding.UTF8.GetBytes(bootstrap.ToJsonString())).Response!;
+        var offer = DecisionPayloadCodec.Decode(offerResponse.Payload);
+        Assert.True(offer.IsSuccess, offer.Error?.Message);
+        Assert.Contains(
+            offer.Value!.Actions,
+            action => action.GetProperty("decisionType").GetString()
+                == "requestAccepted");
+        var accepted = offer.Value.Actions.Single(
+            action => action.GetProperty("decisionType").GetString()
+                == "requestAccepted");
+        var selectedVehicle = accepted.GetProperty("payload")
+            .GetProperty("vehicleId")
+            .GetString()!;
+        var selectedRoute = offer.Value.Actions.Single(
+            action => action.GetProperty("decisionType").GetString()
+                == "vehiclePlanUpdated"
+                && action.GetProperty("payload")
+                    .GetProperty("vehicleId")
+                    .GetString() == selectedVehicle)
+            .GetProperty("payload")
+            .GetProperty("route")
+            .GetRawText();
+        _ = setup.Session.Process(
+            DecisionApplied(1, 1_000, offer.Value.DecisionHash.Value));
+
+        var bookingResponse = setup.Session.Process(
+            Encoding.UTF8.GetBytes(
+                """
+                {
+                  "schemaVersion":"1.0.0",
+                  "messageType":"eventBatch",
+                  "runId":"wp2-run-001",
+                  "scenarioId":"wp2-two-epoch-small",
+                  "epochId":2,
+                  "simTimeMs":1000,
+                  "payload":{"events":[
+                    {
+                      "eventSeq":5,
+                      "eventType":"bookingConfirmed",
+                      "payload":{"requestId":"r-1"}
+                    }
+                  ]}
+                }
+                """)).Response!;
+        var booking = DecisionPayloadCodec.Decode(bookingResponse.Payload);
+
+        Assert.Equal("decision", bookingResponse.MessageType.Value);
+        Assert.True(booking.IsSuccess, booking.Error?.Message);
+        Assert.Equal(SolverStatus.Completed, booking.Value!.Solver.Status);
+        Assert.Single(
+            booking.Value.Actions,
+            action => action.GetProperty("decisionType").GetString()
+                == "promisePublished");
+        _ = setup.Session.Process(
+            DecisionApplied(2, 1_000, booking.Value.DecisionHash.Value));
+
+        // Half-edge progress is deliberately quantized one permille below the
+        // exact elapsed fraction: the old plan moves from pickup ETA 1100 to
+        // 1101. This is exogenous observation drift, not a decision changing a
+        // final-confirmation lock, so C1 must retain its no-op candidate.
+        var progressBatch = JsonNode.Parse(
+                """
+                {
+                  "schemaVersion":"1.0.0",
+                  "messageType":"eventBatch",
+                  "runId":"wp2-run-001",
+                  "scenarioId":"wp2-two-epoch-small",
+                  "epochId":3,
+                  "simTimeMs":1050,
+                  "payload":{"events":[
+                    {
+                      "eventSeq":6,
+                      "eventType":"vehicleAdvanced",
+                      "payload":{"vehicle":{
+                        "vehicleId":"placeholder",
+                        "capacity":4,
+                        "occupiedSeats":0,
+                        "position":{
+                          "kind":"edgeProgress",
+                          "edgeId":"edge-n0-n1",
+                          "fromNodeId":"n-0",
+                          "toNodeId":"n-1",
+                          "progressPermille":499
+                        },
+                        "onboardRequestIds":[],
+                        "acceptedRequestIds":["r-1"],
+                        "route":{}
+                      }}
+                    }
+                  ]}
+                }
+                """)!;
+        var observedVehicle = progressBatch["payload"]!["events"]![0]![
+            "payload"]!["vehicle"]!;
+        observedVehicle["vehicleId"] = selectedVehicle;
+        observedVehicle["route"] = JsonNode.Parse(selectedRoute);
+        var progressResponse = setup.Session.Process(
+            Encoding.UTF8.GetBytes(progressBatch.ToJsonString())).Response!;
+        var progress = DecisionPayloadCodec.Decode(progressResponse.Payload);
+
+        Assert.Equal("decision", progressResponse.MessageType.Value);
+        Assert.True(progress.IsSuccess, progress.Error?.Message);
+        var revised = Assert.Single(
+            progress.Value!.Actions,
+            action => action.GetProperty("decisionType").GetString()
+                == "promisePublished");
+        var publication = revised.GetProperty("payload");
+        Assert.Equal(
+            1,
+            publication.GetProperty("exogenousDelta")
+                .GetProperty("pickupEtaTotalMs")
+                .GetInt64());
+        Assert.Equal(
+            0,
+            publication.GetProperty("decisionDelta")
+                .GetProperty("pickupEtaTotalMs")
+                .GetInt64());
+    }
+
+    [Fact]
+    public void A_late_boarding_is_recorded_and_checkpointed()
+    {
+        // Late boarding: r-1 may be picked up in [1000, 2000] ms and boards at 2500 ms. The rider is
+        // onboard, the window is unchanged, the 500 ms gap is one record, and the checkpoint carries
+        // the record.
+        var commitment = CommitmentConfiguration();
+        var configuration = HardVectorConfiguration(commitment);
+        var setup = CreateSession(configuration, commitmentConfiguration: commitment);
+        var response = BoardBookedRider(setup, at: 2_500);
+        var decision = DecisionPayloadCodec.Decode(response.Payload);
+
+        Assert.Equal("decision", response.MessageType.Value);
+        Assert.True(decision.IsSuccess, decision.Error?.Message);
+        _ = setup.Session.Process(
+            DecisionApplied(3, 2_500, decision.Value!.DecisionHash.Value));
+        var committed = setup.Session.CommittedOnlineState!;
+        var late = Assert.Single(committed.Incidents.LatePickups);
+        Assert.Equal(500, late.LatenessMilliseconds);
+        var rider = committed.Run.Requests[new RideBound.Domain.Common.RequestId("r-1")];
+        Assert.Equal(RideBound.Domain.Requests.RequestLifecycle.Onboard, rider.Lifecycle);
+        Assert.Equal(2_500, rider.ActualPickupTime!.Value.Milliseconds);
+        Assert.Equal(2_000, rider.LatestPickup.Milliseconds);
+
+        var checkpoint = StreamedEnvelope(setup.Session.Process(CheckpointRequest()));
+        var recorded = Assert.Single(
+            checkpoint.Payload.GetProperty("content").GetProperty("onlineState")
+                .GetProperty("incidentLedger").GetProperty("latePickups").EnumerateArray());
+        Assert.Equal("r-1", recorded.GetProperty("requestId").GetString());
+        Assert.Equal(2_500, recorded.GetProperty("actualPickupMs").GetInt64());
+        Assert.Equal(2_000, recorded.GetProperty("latestPickupMs").GetInt64());
+    }
+
+    [Fact]
+    public void A_relaxed_deadline_keeps_the_late_route_as_normal_operation_without_recovery()
+    {
+        // Drift alone carries the booked rider past a one-millisecond deadline (1 permille of its
+        // 900 ms ride-time slack). The deadline is relaxed to the later of that deadline and the kept
+        // route, so the kept route passes: the certificate is normal and no breach is recorded.
+        var relaxed = DeadlineCommitmentConfiguration(permille: 1);
+        var setup = CreateSession(
+            HardVectorConfiguration(relaxed),
+            commitmentConfiguration: relaxed);
+        var response = DriftBookedRider(setup, progressPermille: 1);
+
+        Assert.Equal("decision", response.MessageType.Value);
+        var decision = DecisionPayloadCodec.Decode(response.Payload);
+        Assert.True(decision.IsSuccess, decision.Error?.Message);
+        var body = decision.Value!.Certificate.Body!;
+        Assert.True(body.NormalOperation);
+        Assert.Empty(body.Witnesses);
+        _ = setup.Session.Process(
+            DecisionApplied(3, 1_050, decision.Value.DecisionHash.Value));
+        Assert.Empty(setup.Session.CommittedOnlineState!.Incidents.Breaches);
+    }
+
+    [Fact]
+    public void An_unknown_commitment_recovery_value_is_rejected()
+    {
+        var commitment = CommitmentConfiguration();
+
+        Assert.Contains(
+            "commitmentRecovery",
+            Assert.Throws<InvalidDataException>(
+                () => HardVectorConfiguration(commitment, recovery: "forced-reference-v2")).Message);
+    }
+
+    /// <summary>
+    /// Under `auditHash: light-v1` the state hash is the state identity hash, and a light session
+    /// answers a checkpoint request.
+    /// </summary>
+    [Fact]
+    public void Light_audit_changes_only_hash_fields()
+    {
+        var commitment = CommitmentConfiguration();
+        var lightWp4 = LightAuditConfiguration(commitment);
+        var light = CreateSession(lightWp4, commitmentConfiguration: commitment);
+
+        var bootstrap = ReadFixture("wp2/valid-bootstrap-event-batch.json");
+        var booking = Encoding.UTF8.GetBytes(
+            """
+            {"schemaVersion":"1.0.0","messageType":"eventBatch","runId":"wp2-run-001",
+             "scenarioId":"wp2-two-epoch-small","epochId":2,"simTimeMs":1000,
+             "payload":{"events":[{"eventSeq":4,"eventType":"bookingConfirmed","payload":{"requestId":"r-1"}}]}}
+            """);
+        var steps = new (byte[] Batch, long Epoch, long Sequence, long SimTime)[]
+        {
+            (bootstrap, 1, 4, 1_000),
+            (booking, 2, 5, 1_000),
+        };
+        var actionsCompared = 0;
+
+        foreach (var (batch, epoch, sequence, simTime) in steps)
+        {
+            var lightResponse = light.Session.Process(batch).Response!;
+            var lightDecision = DecisionPayloadCodec.Decode(lightResponse.Payload);
+            Assert.True(lightDecision.IsSuccess, lightDecision.Error?.Message);
+            actionsCompared += lightDecision.Value!.Actions.Count;
+
+            Assert.Null(light.Session.Process(
+                DecisionApplied(epoch, simTime, lightDecision.Value!.DecisionHash.Value)).Response);
+            EpochId.TryCreate(epoch, out var epochId);
+            EventSequence.TryCreate(sequence, out var nextSequence);
+            SimulationTimeMilliseconds.TryCreate(simTime, out var time);
+            Assert.Equal(
+                ProtocolHash.CalculateStateIdentityHash(epochId!, nextSequence!, time!),
+                lightDecision.Value.StateAfterHash);
+        }
+
+        Assert.True(actionsCompared > 0);
+
+        var checkpoint = StreamedEnvelope(light.Session.Process(CheckpointRequest()));
+        Assert.Equal("checkpoint", checkpoint.MessageType.Value);
+    }
+
+    [Theory]
+    [InlineData("full-v1", null)]
+    [InlineData("light-v1", true)]
+    [InlineData("light", null)]
+    [InlineData("v2", null)]
+    public void Audit_hash_values_are_closed(string value, bool? light)
+    {
+        var commitment = CommitmentConfiguration();
+
+        if (light is null)
+        {
+            Assert.Throws<InvalidDataException>(
+                () => FinalWp4Configuration(commitment, auditHash: value));
+            return;
+        }
+
+        FinalWp4Configuration(commitment, auditHash: value);
+    }
+
+    private static Wp4RunnerConfiguration LightAuditConfiguration(
+        CommitmentPolicyConfiguration commitment) =>
+        FinalWp4Configuration(commitment, auditHash: "light-v1");
+
+    /// <summary>
+    /// Replays the booking-confirmation scenario of the C1 ranking test up to the
+    /// progress observation and returns the response to that observation.
+    /// </summary>
+    private static ProtocolEnvelope DriftBookedRider(
+        SessionSetup setup,
+        int progressPermille)
+    {
+        var (selectedVehicle, selectedRoute) = BookRider(setup);
+
+        var progressBatch = JsonNode.Parse(
+                """
+                {
+                  "schemaVersion":"1.0.0",
+                  "messageType":"eventBatch",
+                  "runId":"wp2-run-001",
+                  "scenarioId":"wp2-two-epoch-small",
+                  "epochId":3,
+                  "simTimeMs":1050,
+                  "payload":{"events":[
+                    {
+                      "eventSeq":6,
+                      "eventType":"vehicleAdvanced",
+                      "payload":{"vehicle":{
+                        "vehicleId":"placeholder",
+                        "capacity":4,
+                        "occupiedSeats":0,
+                        "position":{
+                          "kind":"edgeProgress",
+                          "edgeId":"edge-n0-n1",
+                          "fromNodeId":"n-0",
+                          "toNodeId":"n-1",
+                          "progressPermille":499
+                        },
+                        "onboardRequestIds":[],
+                        "acceptedRequestIds":["r-1"],
+                        "route":{}
+                      }}
+                    }
+                  ]}
+                }
+                """)!;
+        var observedVehicle = progressBatch["payload"]!["events"]![0]![
+            "payload"]!["vehicle"]!;
+        observedVehicle["vehicleId"] = selectedVehicle;
+        observedVehicle["position"]!["progressPermille"] = progressPermille;
+        observedVehicle["route"] = JsonNode.Parse(selectedRoute);
+        return setup.Session.Process(
+            Encoding.UTF8.GetBytes(progressBatch.ToJsonString())).Response!;
+    }
+
+    /// <summary>
+    /// Offers r-1 to the two-vehicle fleet and confirms its booking, applying both decisions
+    /// (epochs 1 and 2, event sequences 1..5). Returns the selected vehicle and its route.
+    /// </summary>
+    private static (string Vehicle, string Route) BookRider(SessionSetup setup)
+    {
+        var bootstrap = JsonNode.Parse(
+            FixtureLoader.ReadUtf8("wp2/valid-bootstrap-event-batch.json"))!;
+        var events = bootstrap["payload"]!["events"]!.AsArray();
+        var secondVehicle = events[2]!.DeepClone();
+        secondVehicle["eventSeq"] = 4;
+        secondVehicle["payload"]!["vehicle"]!["vehicleId"] = "v-2";
+        secondVehicle["payload"]!["vehicle"]!["route"]!["mutableSuffix"] =
+            new JsonArray();
+        events.Add(secondVehicle);
+        var offer = DecisionPayloadCodec.Decode(
+            setup.Session.Process(
+                Encoding.UTF8.GetBytes(bootstrap.ToJsonString())).Response!.Payload);
+        Assert.True(offer.IsSuccess, offer.Error?.Message);
+        var accepted = offer.Value!.Actions.Single(
+            action => action.GetProperty("decisionType").GetString()
+                == "requestAccepted");
+        var selectedVehicle = accepted.GetProperty("payload")
+            .GetProperty("vehicleId")
+            .GetString()!;
+        var selectedRoute = offer.Value.Actions.Single(
+            action => action.GetProperty("decisionType").GetString()
+                == "vehiclePlanUpdated"
+                && action.GetProperty("payload")
+                    .GetProperty("vehicleId")
+                    .GetString() == selectedVehicle)
+            .GetProperty("payload")
+            .GetProperty("route")
+            .GetRawText();
+        _ = setup.Session.Process(
+            DecisionApplied(1, 1_000, offer.Value.DecisionHash.Value));
+        var booking = DecisionPayloadCodec.Decode(
+            setup.Session.Process(
+                Encoding.UTF8.GetBytes(
+                    """
+                    {
+                      "schemaVersion":"1.0.0",
+                      "messageType":"eventBatch",
+                      "runId":"wp2-run-001",
+                      "scenarioId":"wp2-two-epoch-small",
+                      "epochId":2,
+                      "simTimeMs":1000,
+                      "payload":{"events":[
+                        {
+                          "eventSeq":5,
+                          "eventType":"bookingConfirmed",
+                          "payload":{"requestId":"r-1"}
+                        }
+                      ]}
+                    }
+                    """)).Response!.Payload);
+        Assert.True(booking.IsSuccess, booking.Error?.Message);
+        _ = setup.Session.Process(
+            DecisionApplied(2, 1_000, booking.Value!.DecisionHash.Value));
+        return (selectedVehicle, selectedRoute);
+    }
+
+    /// <summary>
+    /// After <see cref="BookRider"/>, one batch at <paramref name="at"/> that reaches every
+    /// stop up to r-1's pickup and boards r-1 there.
+    /// </summary>
+    private static ProtocolEnvelope BoardBookedRider(SessionSetup setup, long at)
+    {
+        var (vehicleId, routeJson) = BookRider(setup);
+        var route = JsonNode.Parse(routeJson)!;
+        var planVersion = route["planVersion"]!.GetValue<long>();
+        var executed = route["executedStopCount"]!.GetValue<int>();
+        var remaining = route["frozenPrefix"]!.AsArray()
+            .Skip(executed)
+            .Concat(route["mutableSuffix"]!.AsArray())
+            .ToArray();
+        var events = new JsonArray();
+        var sequence = 6L;
+
+        foreach (var stop in remaining)
+        {
+            events.Add(
+                new JsonObject
+                {
+                    ["eventSeq"] = sequence++,
+                    ["eventType"] = "vehicleReachedStop",
+                    ["payload"] = new JsonObject
+                    {
+                        ["vehicleId"] = vehicleId,
+                        ["stopId"] = stop!["stopId"]!.GetValue<string>(),
+                        ["planVersion"] = planVersion,
+                        ["position"] = new JsonObject
+                        {
+                            ["kind"] = "node",
+                            ["nodeId"] = stop["nodeId"]!.GetValue<string>(),
+                        },
+                    },
+                });
+
+            if (stop["kind"]!.GetValue<string>() == "pickup"
+                && stop["requestId"]?.GetValue<string>() == "r-1")
+            {
+                break;
+            }
+        }
+
+        events.Add(
+            new JsonObject
+            {
+                ["eventSeq"] = sequence,
+                ["eventType"] = "passengerBoarded",
+                ["payload"] = new JsonObject
+                {
+                    ["vehicleId"] = vehicleId,
+                    ["requestId"] = "r-1",
+                    ["planVersion"] = planVersion,
+                },
+            });
+        var batch = new JsonObject
+        {
+            ["schemaVersion"] = "1.0.0",
+            ["messageType"] = "eventBatch",
+            ["runId"] = "wp2-run-001",
+            ["scenarioId"] = "wp2-two-epoch-small",
+            ["epochId"] = 3,
+            ["simTimeMs"] = at,
+            ["payload"] = new JsonObject { ["events"] = events },
+        };
+        return setup.Session.Process(
+            Encoding.UTF8.GetBytes(batch.ToJsonString())).Response!;
+    }
+
+    /// <summary>The archived commitment file with a relaxed drop deadline of <paramref name="permille"/>.</summary>
+    private static CommitmentPolicyConfiguration DeadlineCommitmentConfiguration(int permille)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            TestPaths.Root(),
+            "configs",
+            "test",
+            "wp3-boundary-test-v1.json")))!;
+        json["policies"]![0]!["dropEtaDeadlineSlackPermille"] = permille;
+        json["policies"]![0]!["dropEtaDeadlineRelaxed"] = true;
+
+        return CommitmentPolicyConfiguration.Decode(
+            Encoding.UTF8.GetBytes(json.ToJsonString()));
+    }
+
+    private static Wp4RunnerConfiguration HardVectorConfiguration(
+        CommitmentPolicyConfiguration commitment,
+        string recovery = "no-worse-than-reference-v1")
+    {
+        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            TestPaths.Root(),
+            "configs",
+            "test",
+            "wp7-fleetpy-ridebound-hard-vector-v1.json")))!;
+        // The archived file has no order key, which selected the removed stability-first ranking, no lateBoarding
+        // key, which selected the removed late-boarding rejection, and no commitmentRecovery key, which selected the
+        // removed fail-closed recovery mode.
+        json["selectionObjectiveOrder"] = "cost-first";
+        json["lateBoarding"] = "record-v1";
+        json["commitmentRecovery"] = recovery;
+
+        return Wp4RunnerConfiguration.Decode(
+            Encoding.UTF8.GetBytes(json.ToJsonString()),
+            commitment);
+    }
+
+    [Fact]
+    public void Unknown_solver_uses_full_validator_no_op_and_reports_safe_fallback()
+    {
+        var setup = CreateSession(
+            FinalWp4Configuration(),
+            new UnknownSolver());
+
+        var response = setup.Session.Process(
+            ReadFixture("wp2/valid-bootstrap-event-batch.json")).Response!;
+        var decision = DecisionPayloadCodec.Decode(response.Payload);
+
+        Assert.True(decision.IsSuccess, decision.Error?.Message);
+        Assert.Equal(SolverStatus.SafeFallback, decision.Value!.Solver.Status);
+        Assert.Equal(CertificateStatus.Produced, decision.Value.Certificate.Status);
+        Assert.Contains(
+            decision.Value.Actions,
+            action => action.GetProperty("decisionType").GetString()
+                == "requestDeferred");
+        Assert.DoesNotContain(
+            decision.Value.Actions,
+            action => action.GetProperty("decisionType").GetString()
+                == "requestAccepted");
+        Assert.Empty(decision.Value.Certificate.Body!.PublicationIds);
+    }
+
+    [Fact]
+    public void Explicit_manifest_seed_mode_passes_the_manifest_seed_to_solver()
+    {
+        var solver = new CapturingUnknownSolver();
+        var setup = CreateSession(
+            FinalWp4Configuration(),
+            solver);
+
+        var response = setup.Session.Process(
+            ReadFixture("wp2/valid-bootstrap-event-batch.json")).Response!;
+        var decision = DecisionPayloadCodec.Decode(response.Payload);
+
+        Assert.True(decision.IsSuccess, decision.Error?.Message);
+        Assert.Equal(20260729, solver.ObservedSeed);
+        Assert.Equal(SolverStatus.SafeFallback, decision.Value!.Solver.Status);
+    }
+
+    [Fact]
+    public void Manifest_policy_identity_mismatch_fails_before_online_state_changes()
+    {
+        var commitment = CommitmentConfiguration();
+        var wp4 = FinalWp4Configuration(commitment);
+        var session = NewSession(commitment, wp4);
+        Assert.Equal(
+            "helloAck",
+            session.Process(ReadFixture("hello/valid-hello.json"))
+                .Response?.MessageType.Value);
+        var initialize = InitializePayload(wp4, commitment);
+        initialize["payload"]!["manifest"]!["policyId"] =
+            "another-policy";
+
+        var rejected = session.Process(
+            Encoding.UTF8.GetBytes(initialize.ToJsonString()));
+
+        Assert.Equal("error", rejected.Response?.MessageType.Value);
+        Assert.Equal(
+            "HASH_MISMATCH",
+            rejected.Response?.Payload.GetProperty("code").GetString());
+        Assert.Equal(RunnerSessionStatus.Failed, session.Status);
+        Assert.Null(session.CommittedOnlineState);
+    }
+
+    private static SessionSetup CreateSession(
+        Wp4RunnerConfiguration wp4,
+        ICandidateSelectionSolver? solver = null,
+        CommitmentPolicyConfiguration? commitmentConfiguration = null)
+    {
+        var commitment = commitmentConfiguration ?? CommitmentConfiguration();
+        var session = NewSession(
+            commitment,
+            wp4,
+            solver);
+        Assert.Equal(
+            "helloAck",
+            session.Process(ReadFixture("hello/valid-hello.json"))
+                .Response?.MessageType.Value);
+        var initialized = session.Process(
+            Encoding.UTF8.GetBytes(
+                InitializePayload(wp4, commitment).ToJsonString()));
+        Assert.Equal(
+            "initialized",
+            initialized.Response?.MessageType.Value);
+        return new SessionSetup(session, commitment, wp4);
+    }
+
+    private static RunnerSession NewSession(
+        CommitmentPolicyConfiguration commitment,
+        Wp4RunnerConfiguration wp4,
+        ICandidateSelectionSolver? solver = null) =>
+        new(
+            RunnerDefaults.CapabilityRequirements,
+            commitmentPolicies: commitment,
+            commitmentPolicyConfigurationHash:
+                wp4.BindToCommitmentConfiguration(commitment.ContentHash),
+            wp4Configuration: wp4,
+            solverBackedPolicy: solver is null
+                ? null
+                : new SolverBackedRidePoolingPolicy(solver));
+
+    private static JsonNode InitializePayload(
+        Wp4RunnerConfiguration wp4,
+        CommitmentPolicyConfiguration commitment)
+    {
+        var initialize = JsonNode.Parse(
+            FixtureLoader.ReadUtf8("initialize/valid-initialize-run.json"))!;
+        initialize["runId"] = "wp2-run-001";
+        initialize["scenarioId"] = "wp2-two-epoch-small";
+        var manifest = initialize["payload"]!["manifest"]!;
+        manifest["travelTimeSnapshotHash"] = new string('a', 64);
+        manifest["policyId"] = wp4.PolicyId;
+        manifest["policyVersion"] = wp4.PolicyVersion;
+        manifest["policyConfigurationHash"] =
+            wp4.BindToCommitmentConfiguration(commitment.ContentHash).Value;
+        return initialize;
+    }
+
+    /// <summary>The final C1 configuration (<see cref="Final.FinalRuns.FinalC1Wp4WithoutShadow"/>), optionally with
+    /// an auditHash value.</summary>
+    private static Wp4RunnerConfiguration FinalWp4Configuration(
+        CommitmentPolicyConfiguration? commitmentConfiguration = null,
+        string? auditHash = null)
+    {
+        var commitment = commitmentConfiguration ?? CommitmentConfiguration();
+        var json = Final.FinalRuns.FinalC1Wp4WithoutShadow();
+
+        if (auditHash is not null)
+        {
+            json["auditHash"] = auditHash;
+        }
+
+        return Wp4RunnerConfiguration.Decode(
+            Encoding.UTF8.GetBytes(json.ToJsonString()),
+            commitment);
+    }
+
+    private static CommitmentPolicyConfiguration CommitmentConfiguration() =>
+        CommitmentPolicyConfiguration.Decode(
+            File.ReadAllBytes(Path.Combine(
+                TestPaths.Root(),
+                "configs",
+                "test",
+                "wp3-boundary-test-v1.json")));
+
+    private static byte[] ReadFixture(string path) =>
+        Encoding.UTF8.GetBytes(FixtureLoader.ReadUtf8(path));
+
+    private static byte[] DecisionApplied(
+        long epoch,
+        long simTime,
+        string hash) =>
+        Encoding.UTF8.GetBytes(
+            $$"""
+            {
+              "schemaVersion":"1.0.0",
+              "messageType":"decisionApplied",
+              "runId":"wp2-run-001",
+              "scenarioId":"wp2-two-epoch-small",
+              "epochId":{{epoch}},
+              "simTimeMs":{{simTime}},
+              "payload":{"decisionHash":"{{hash}}"}
+            }
+            """);
+
+    private static ProtocolEnvelope StreamedEnvelope(RunnerSessionResult result)
+    {
+        using var stream = new MemoryStream();
+        result.Streamed!.WriteToAsync(stream, CancellationToken.None)
+            .AsTask()
+            .GetAwaiter()
+            .GetResult();
+        return ProtocolEnvelopeCodec.Decode(stream.ToArray()).Envelope!;
+    }
+
+    private static byte[] CheckpointRequest() =>
+        Encoding.UTF8.GetBytes(
+            """
+            {
+              "schemaVersion":"1.0.0",
+              "messageType":"checkpoint",
+              "runId":"wp2-run-001",
+              "scenarioId":"wp2-two-epoch-small",
+              "payload":{}
+            }
+            """);
+
+    private sealed record SessionSetup(
+        RunnerSession Session,
+        CommitmentPolicyConfiguration Commitment,
+        Wp4RunnerConfiguration Wp4);
+
+    private sealed class UnknownSolver : ICandidateSelectionSolver
+    {
+        public CandidateSelectionSolveResult Solve(
+            CandidateSelectionProblem problem,
+            DeterministicSolverBudget budget)
+        {
+            var diagnostics = CandidateSelectionSolverDiagnostics.Create(
+                problem,
+                budget,
+                0,
+                0,
+                []).Value!;
+            return CandidateSelectionSolveResult.Unknown(
+                diagnostics,
+                "TEST_UNKNOWN",
+                "The injected test solver did not produce an incumbent.");
+        }
+    }
+
+    private sealed class CapturingUnknownSolver : ICandidateSelectionSolver
+    {
+        public long? ObservedSeed { get; private set; }
+
+        public CandidateSelectionSolveResult Solve(
+            CandidateSelectionProblem problem,
+            DeterministicSolverBudget budget)
+        {
+            ObservedSeed = budget.RandomSeed;
+            var diagnostics = CandidateSelectionSolverDiagnostics.Create(
+                problem,
+                budget,
+                0,
+                0,
+                []).Value!;
+            return CandidateSelectionSolveResult.Unknown(
+                diagnostics,
+                "TEST_UNKNOWN",
+                "The injected test solver did not produce an incumbent.");
+        }
+    }
+}

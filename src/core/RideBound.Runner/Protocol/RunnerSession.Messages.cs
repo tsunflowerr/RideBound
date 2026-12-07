@@ -4,10 +4,10 @@ using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
 using RideBound.Domain.Common;
 using RideBound.Domain.Runs;
-using RideBound.Runner.Configuration;
 
 namespace RideBound.Runner.Protocol;
 
+// The hello, initializeRun, eventBatch and decisionApplied messages.
 public sealed partial class RunnerSession
 {
     private RunnerSessionResult ProcessHello(ProtocolEnvelope envelope)
@@ -91,15 +91,36 @@ public sealed partial class RunnerSession
                 envelope);
         }
 
-        var manifest = validation.Identity!.Manifest;
-        var matchesConfiguration = _c1Configuration?.Matches(manifest)
-            ?? manifest.PolicyId is not (RollingCostSolverConfiguration.PolicyId or C1RunnerConfiguration.PolicyId);
-        if (_executionMode == RunnerExecutionMode.OnlineRollingCost && !matchesConfiguration)
+        if (payloadResult.Value!.Manifest.PolicyConfigurationHash
+            != _commitmentPolicyConfigurationHash)
         {
             return Error(
-                "IDENTITY_MISMATCH",
-                ProtocolFailureDisposition.RejectMessage,
-                "The manifest policy ID, version and configuration hash must match the Runner solver configuration.",
+                "HASH_MISMATCH",
+                ProtocolFailureDisposition.FailSession,
+                "Manifest policyConfigurationHash does not match the " +
+                "loaded commitment policy configuration.",
+                envelope);
+        }
+
+        if (!StringComparer.Ordinal.Equals(
+                payloadResult.Value.Manifest.PolicyId,
+                _wp4Configuration.PolicyId)
+            || !StringComparer.Ordinal.Equals(
+                payloadResult.Value.Manifest.PolicyVersion,
+                _wp4Configuration.PolicyVersion))
+        {
+            return Error(
+                "HASH_MISMATCH",
+                ProtocolFailureDisposition.FailSession,
+                "Manifest policyId/policyVersion does not match the loaded WP4 policy configuration.",
+                envelope);
+        }
+        if (payloadResult.Value!.Manifest.MasterSeed > int.MaxValue)
+        {
+            return Error(
+                "SCHEMA_VALIDATION_FAILED",
+                ProtocolFailureDisposition.FailSession,
+                "Manifest solver seed exceeds the deterministic Int32 range.",
                 envelope);
         }
 
@@ -114,17 +135,14 @@ public sealed partial class RunnerSession
             simTime);
         _identity = validation.Identity;
 
-        if (_executionMode == RunnerExecutionMode.OnlineRollingCost)
-        {
-            var run = RideBoundRun.Create(
-                new RunIdentifier(_identity!.RunId.Value),
-                new ScenarioIdentifier(_identity.ScenarioId.Value),
-                new SimTime(0));
-            _onlineCoordinator = CreateOnlineCoordinator(
-                OnlineState.Create(
-                    run,
-                    _identity.Manifest.TravelTimeSnapshotHash.Value));
-        }
+        var run = RideBoundRun.Create(
+            new RunIdentifier(_identity!.RunId.Value),
+            new ScenarioIdentifier(_identity.ScenarioId.Value),
+            new SimTime(0));
+        _onlineCoordinator = new EventReductionCoordinator(
+            OnlineState.Create(
+                run,
+                _identity.Manifest.TravelTimeSnapshotHash.Value));
 
         // Light audit: the state hash stays the identity hash computed above.
         _committedCanonical = null;
@@ -185,7 +203,8 @@ public sealed partial class RunnerSession
             envelope.EpochId!.Value.Value,
             firstSequence,
             lastSequence);
-        var canonicalBatch = CanonicalJson.Canonicalize(ProtocolEnvelopeCodec.Encode(envelope));
+        var canonicalBatch = CanonicalJson.Canonicalize(
+            ProtocolEnvelopeCodec.Encode(envelope));
         var canonicalBatchHash = Convert.ToHexStringLower(SHA256.HashData(canonicalBatch));
 
         if (_lastBatch is not null && _lastBatch.Key == key)
@@ -250,65 +269,44 @@ public sealed partial class RunnerSession
         EpochId.TryCreate(nextEpoch, out var nextEpochId);
         EventSequence.TryCreate(nextSequence, out var nextEventSequence);
         SimulationTimeMilliseconds.TryCreate(nextSimTime, out var nextSimulationTime);
-        Sha256Hex stateAfterHash;
-        var zero = ProtocolHash.ZeroHash;
-        DecisionPayload shell;
 
-        if (_executionMode == RunnerExecutionMode.OnlineRollingCost)
+        // Light audit: the staged state is identified, not hashed.
+        var lightStateAfterHash = ProtocolHash.CalculateStateIdentityHash(
+            nextEpochId!,
+            nextEventSequence!,
+            nextSimulationTime!);
+        var online = BuildOnlineDecision(
+            envelope,
+            canonicalBatchHash,
+            lightStateAfterHash);
+
+        if (online.Error is not null)
         {
-            var online = BuildOnlineDecision(envelope);
-
-            if (online.Error is not null)
-            {
-                return Error(
-                    online.Error.Code,
-                    online.Error.Disposition,
-                    online.Error.Message,
-                    envelope);
-            }
-
-            stateAfterHash = online.StateAfterHash!;
-            shell = new DecisionPayload(
-                DecisionProductionStatus.Produced,
-                online.ReasonCode!,
-                online.Actions!,
-                online.Certificate ?? new CertificateShell(
-                    CertificateStatus.NotProduced,
-                    "COMMITMENT_VALIDATOR_NOT_AVAILABLE"),
-                new SolverStatusShell(online.Solver),
-                _stateHash,
-                stateAfterHash,
-                _previousDecisionHash,
-                zero);
-        }
-        else
-        {
-            stateAfterHash = ProtocolHash.CalculateStateIdentityHash(
-                nextEpochId,
-                nextEventSequence,
-                nextSimulationTime);
-            shell = new DecisionPayload(
-                DecisionProductionStatus.NotProduced,
-                DecisionReasonCodes.Wp1StructuralOnly,
-                [],
-                new CertificateShell(
-                    CertificateStatus.NotProduced,
-                    "COMMITMENT_VALIDATOR_NOT_AVAILABLE"),
-                new SolverStatusShell(SolverStatus.NotRun),
-                _stateHash,
-                stateAfterHash,
-                _previousDecisionHash,
-                zero);
+            return Error(
+                online.Error.Code,
+                online.Error.Disposition,
+                online.Error.Message,
+                envelope);
         }
 
-        var canonicalInput = CreateCanonicalInputParts(canonicalBatch);
+        var stateAfterHash = lightStateAfterHash;
+        var shell = new DecisionPayload(
+            DecisionProductionStatus.Produced,
+            online.ReasonCode!,
+            online.Actions!,
+            online.Certificate!,
+            online.Solver!,
+            _stateHash,
+            stateAfterHash,
+            _previousDecisionHash,
+            ProtocolHash.ZeroHash);
         var canonicalDecision = CanonicalJson.Canonicalize(
             DecisionPayloadCodec.Encode(shell, hashProjection: true));
         var decisionHash = ProtocolHash.CalculateDecisionHashLight(
             _previousDecisionHash,
             _manifestHash,
             _identity!.Manifest.PolicyVersion,
-            canonicalInput,
+            CreateCanonicalInputParts(canonicalBatch),
             canonicalDecision);
         var decision = shell with { DecisionHash = decisionHash };
         var response = CreateEnvelope(
@@ -370,20 +368,17 @@ public sealed partial class RunnerSession
                 envelope);
         }
 
-        if (_executionMode == RunnerExecutionMode.OnlineRollingCost)
-        {
-            var acknowledged =
-                _onlineCoordinator!.ApplyDecisionAcknowledgement(
-                    _pending.Epoch);
+        var acknowledged =
+            _onlineCoordinator!.ApplyDecisionAcknowledgement(
+                _pending.Epoch);
 
-            if (!acknowledged.IsSuccess)
-            {
-                return Error(
-                    "INTERNAL_ERROR",
-                    ProtocolFailureDisposition.FailSession,
-                    acknowledged.Witness!.Message,
-                    envelope);
-            }
+        if (!acknowledged.IsSuccess)
+        {
+            return Error(
+                "INTERNAL_ERROR",
+                ProtocolFailureDisposition.FailSession,
+                acknowledged.Witness!.Message,
+                envelope);
         }
 
         // The committed state changed; its canonical bytes are written when a checkpoint asks for them.
@@ -398,4 +393,23 @@ public sealed partial class RunnerSession
         Status = RunnerSessionStatus.Initialized;
         return new RunnerSessionResult((ProtocolEnvelope?)null);
     }
+
+    private sealed record BatchKey(
+        RunId RunId,
+        ScenarioId ScenarioId,
+        long Epoch,
+        long FirstEventSequence,
+        long LastEventSequence);
+
+    private sealed record CachedBatch(
+        BatchKey Key,
+        string CanonicalBatchHash,
+        ProtocolEnvelope Response);
+
+    private sealed record PendingDecision(
+        long Epoch,
+        long NextEventSequence,
+        long SimulationTimeMilliseconds,
+        Sha256Hex StateHash,
+        Sha256Hex DecisionHash);
 }

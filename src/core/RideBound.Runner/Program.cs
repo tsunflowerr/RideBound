@@ -1,54 +1,78 @@
-using RideBound.Contracts.Serialization;
 using RideBound.Runner.Configuration;
 using RideBound.Runner.Protocol;
 
-var executionMode = RunnerExecutionMode.OnlineRollingCost;
-C1RunnerConfiguration? c1Configuration = null;
+// The Runner accepts exactly one command line, the one the final runs used:
+//   --mode commitment --policy-config <commitment file> --wp4-config <WP4 file>
+//   --solver-seed-source manifest-master-seed [--maximum-line-bytes <1048576..1073741824>]
+// Every other command line exits with code 64.
+const string Usage =
+    "Usage: RideBound.Runner --mode commitment --policy-config <path> --wp4-config <path> "
+    + "--solver-seed-source manifest-master-seed [--maximum-line-bytes <1048576..1073741824>]";
 
-if (args.Length > 0)
+var runnerArguments = args;
+var maximumLineBytes = NdjsonReader.DefaultMaximumLineBytes;
+
+if (runnerArguments.Length >= 2 && runnerArguments[^2] == "--maximum-line-bytes")
 {
-    if (args is not (["--mode", "online" or "conformance"]
-        or ["--mode", "online", "--c1-solver-config", _]
-        or ["--mode", "online", "--c1-solver-config", _, "--commitment-config", _]))
+    if (!int.TryParse(
+            runnerArguments[^1],
+            System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out maximumLineBytes)
+        || maximumLineBytes < NdjsonReader.DefaultMaximumLineBytes
+        || maximumLineBytes > NdjsonReader.MaximumConfigurableLineBytes)
     {
         await Console.Error.WriteLineAsync(
-            "Usage: RideBound.Runner [--mode online|conformance] | " +
-            "--mode online --c1-solver-config <path> [--commitment-config <path>]");
+            "--maximum-line-bytes must be an integer from 1048576 through 1073741824.");
         return 64;
     }
 
-    executionMode = args[1] == "conformance"
-        ? RunnerExecutionMode.StructuralConformance
-        : RunnerExecutionMode.OnlineRollingCost;
+    runnerArguments = runnerArguments[..^2];
+}
 
-    if (args.Length >= 4)
-    {
-        try
-        {
-            var contents = await File.ReadAllBytesAsync(args[3]);
-            if (args.Length == 6)
-            {
-                var commitment = await File.ReadAllBytesAsync(args[5]);
-                c1Configuration = C1RunnerConfiguration.DecodeSeparated(commitment, contents);
-            }
-            else
-            {
-                c1Configuration = C1RunnerConfiguration.Decode(contents);
-            }
-        }
-        catch (Exception error) when (
-            error is IOException or UnauthorizedAccessException or InvalidDataException
-                or CanonicalJsonException or ArgumentException)
-        {
-            await Console.Error.WriteLineAsync($"Invalid C1 solver configuration: {error.Message}");
-            return 64;
-        }
-    }
+if (runnerArguments is not
+    [
+        "--mode", "commitment",
+        "--policy-config", var policyPath,
+        "--wp4-config", var wp4Path,
+        "--solver-seed-source", "manifest-master-seed"
+    ])
+{
+    await Console.Error.WriteLineAsync(Usage);
+    return 64;
+}
+
+CommitmentPolicyConfiguration commitmentConfiguration;
+Wp4RunnerConfiguration wp4Configuration;
+
+try
+{
+    commitmentConfiguration = CommitmentPolicyConfiguration.Decode(
+        await File.ReadAllBytesAsync(policyPath));
+    wp4Configuration = Wp4RunnerConfiguration.Decode(
+        await File.ReadAllBytesAsync(wp4Path),
+        commitmentConfiguration);
+}
+catch (Exception error) when (
+    error is IOException
+        or UnauthorizedAccessException
+        or InvalidDataException
+        or ArgumentException
+        or InvalidOperationException
+        or System.Text.Json.JsonException
+        or RideBound.Contracts.Serialization.CanonicalJsonException)
+{
+    await Console.Error.WriteLineAsync(
+        $"Invalid commitment policy configuration: {error.Message}");
+    return 64;
 }
 
 return await RunnerHost.RunAsync(
     Console.OpenStandardInput(),
     Console.OpenStandardOutput(),
     Console.Error,
-    executionMode: executionMode,
-    c1Configuration: c1Configuration);
+    commitmentPolicies: commitmentConfiguration,
+    commitmentPolicyConfigurationHash: wp4Configuration.BindToCommitmentConfiguration(
+        commitmentConfiguration.ContentHash),
+    wp4Configuration: wp4Configuration,
+    maximumLineBytes: maximumLineBytes);

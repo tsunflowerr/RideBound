@@ -1,5 +1,7 @@
 using System.Text.Json;
+using RideBound.Application.Commitments;
 using RideBound.Contracts.Protocol;
+using RideBound.Domain.Validation;
 using RideBound.Runner.Configuration;
 
 namespace RideBound.Runner.Protocol;
@@ -25,11 +27,11 @@ public static class RunnerHost
         Stream input,
         Stream output,
         TextWriter diagnostics,
-        CancellationToken cancellationToken = default,
+        ICommitmentPolicyProvider commitmentPolicies,
+        Sha256Hex commitmentPolicyConfigurationHash,
+        Wp4RunnerConfiguration wp4Configuration,
         int maximumLineBytes = NdjsonReader.DefaultMaximumLineBytes,
-        RunnerExecutionMode executionMode =
-            RunnerExecutionMode.StructuralConformance,
-        C1RunnerConfiguration? c1Configuration = null)
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -39,8 +41,10 @@ public static class RunnerHost
         var writer = new NdjsonWriter(output);
         var session = new RunnerSession(
             RunnerDefaults.CapabilityRequirements,
-            executionMode,
-            c1Configuration: c1Configuration);
+            commitmentPolicies: commitmentPolicies,
+            commitmentPolicyConfigurationHash:
+                commitmentPolicyConfigurationHash,
+            wp4Configuration: wp4Configuration);
 
         while (true)
         {
@@ -95,20 +99,21 @@ public static class RunnerHost
                 return 3;
             }
 
-            if (result.Streamed is { } streamed)
+            if (result.Streamed is not null)
             {
-                await writer.WriteAsync(streamed, cancellationToken).ConfigureAwait(false);
+                await writer.WriteAsync(result.Streamed, cancellationToken)
+                    .ConfigureAwait(false);
             }
-            else if (result.Response is { } response)
+            else if (result.Response is not null)
             {
-                if (response.MessageType.Value == "error")
+                if (result.Response.MessageType.Value == "error")
                 {
                     await diagnostics.WriteLineAsync(
-                        $"Protocol error: {response.Payload.GetProperty("code").GetString()}")
+                        $"Protocol error: {result.Response.Payload.GetProperty("code").GetString()}")
                         .ConfigureAwait(false);
                 }
 
-                await writer.WriteAsync(response, cancellationToken)
+                await writer.WriteAsync(result.Response, cancellationToken)
                     .ConfigureAwait(false);
             }
 

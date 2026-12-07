@@ -1,12 +1,11 @@
 using System.Text.Json;
-using RideBound.Algorithms.Candidates;
 using RideBound.Algorithms.Dispatch;
 using RideBound.Algorithms.Policies;
-using RideBound.Algorithms.Shareability;
 using RideBound.Application.Commitments;
 using RideBound.Application.State;
 using RideBound.Contracts.Protocol;
 using RideBound.Contracts.Serialization;
+using RideBound.Domain.Validation;
 using RideBound.Runner.Configuration;
 using RideBound.Runner.Mapping;
 using RideBound.Runner.StateAudit;
@@ -22,12 +21,6 @@ public enum RunnerSessionStatus
     AwaitingDecisionApplied,
     Failed,
     Shutdown,
-}
-
-public enum RunnerExecutionMode
-{
-    StructuralConformance,
-    OnlineRollingCost,
 }
 
 public sealed record RunnerSessionResult(
@@ -47,15 +40,21 @@ public sealed record RunnerSessionResult(
     public StreamedResponse? Streamed { get; }
 }
 
+// One protocol session of the Runner: it answers the adapter's messages in order. This file holds the session
+// state, Process (which hands each message to its handler) and the error replies. The other parts of the class:
+//   RunnerSession.Messages.cs    hello, initializeRun, eventBatch and decisionApplied;
+//   RunnerSession.Decision.cs    the dispatch decision for one event batch;
+//   RunnerSession.Hashing.cs     the canonical state bytes and the inputs of the hashes;
+//   RunnerSession.Checkpoint.cs  checkpoint.
 public sealed partial class RunnerSession
 {
     private readonly CapabilityRequirementProfile _requirements;
-    private readonly RunnerExecutionMode _executionMode;
-    private readonly OnlineEventMapper _onlineEventMapper;
-    private readonly CandidateGenerationOptions _candidateOptions;
-    private readonly OrToolsCandidateSelectionSolver? _solver;
-    private readonly C1RunnerConfiguration? _c1Configuration;
-    private readonly DispatchStep? _commitmentDispatch;
+    private readonly OnlineEventMapper _onlineEventMapper = new();
+    private readonly ICommitmentPolicyProvider _commitmentPolicies;
+    private readonly Sha256Hex _commitmentPolicyConfigurationHash;
+    private readonly Wp4RunnerConfiguration _wp4Configuration;
+    private readonly RideBound.Algorithms.Shareability.ShadowAllocator? _shadowAllocator;
+    private readonly DispatchStep _dispatchStep;
     private HelloPayload? _hello;
     private HelloAckPayload? _helloAcknowledgement;
     private InitializedSessionIdentity? _identity;
@@ -72,42 +71,38 @@ public sealed partial class RunnerSession
 
     private CanonicalStateBytes? _committedCanonical;
 
+    /// <summary>
+    /// An online commitment session. The commitment policy file supplies the policy catalog,
+    /// the WP4 file the dispatch policy, and <paramref name="commitmentPolicyConfigurationHash"/> is the binding of
+    /// the two files that initializeRun must carry. The solver is seeded with the manifest's masterSeed;
+    /// <paramref name="solverBackedPolicy"/> replaces the OR-Tools policy in tests.
+    /// </summary>
     public RunnerSession(
         CapabilityRequirementProfile requirements,
-        RunnerExecutionMode executionMode =
-            RunnerExecutionMode.StructuralConformance,
-        OnlineEventMapper? onlineEventMapper = null,
-        CandidateGenerationOptions? candidateOptions = null,
-        C1RunnerConfiguration? c1Configuration = null)
+        ICommitmentPolicyProvider commitmentPolicies,
+        Sha256Hex commitmentPolicyConfigurationHash,
+        Wp4RunnerConfiguration wp4Configuration,
+        SolverBackedRidePoolingPolicy? solverBackedPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(requirements);
-        if (c1Configuration is not null
-            && (executionMode != RunnerExecutionMode.OnlineRollingCost || candidateOptions is not null))
-        {
-            throw new ArgumentException(
-                "The solver configuration supplies the candidate options and requires online mode.",
-                nameof(c1Configuration));
-        }
-
+        ArgumentNullException.ThrowIfNull(commitmentPolicies);
+        ArgumentNullException.ThrowIfNull(commitmentPolicyConfigurationHash);
+        ArgumentNullException.ThrowIfNull(wp4Configuration);
         _requirements = requirements;
-        _executionMode = executionMode;
-        _onlineEventMapper = onlineEventMapper ?? new OnlineEventMapper();
-        _c1Configuration = c1Configuration;
-        _solver = c1Configuration is null
-            ? null
-            : new OrToolsCandidateSelectionSolver();
+        _commitmentPolicies = commitmentPolicies;
+        _commitmentPolicyConfigurationHash = commitmentPolicyConfigurationHash;
+        _wp4Configuration = wp4Configuration;
+        _shadowAllocator = wp4Configuration.ShadowAllocation is { } shadowInputs
+            ? new RideBound.Algorithms.Shareability.ShadowAllocator(shadowInputs)
+            : null;
         var commitmentValidator = new CommitmentDecisionValidator();
-        _commitmentDispatch = c1Configuration is null
-            ? null
-            : new DispatchStep(
-                new SolverBackedRidePoolingPolicy(_solver!, commitmentValidator: commitmentValidator),
-                commitmentValidator,
-                c1Configuration.ShadowAllocation is { } shadow ? new ShadowAllocator(shadow) : null);
-        _candidateOptions = c1Configuration?.CandidateGeneration
-            ?? candidateOptions
-            ?? new CandidateGenerationOptions(
-                maximumCandidatesPerVehicle: 10_000,
-                maximumNewRequestsPerVehicle: 4);
+        _dispatchStep = new DispatchStep(
+            solverBackedPolicy
+                ?? new SolverBackedRidePoolingPolicy(
+                    new OrToolsCandidateSelectionSolver(),
+                    commitmentValidator: commitmentValidator),
+            commitmentValidator,
+            _shadowAllocator);
     }
 
     public RunnerSessionStatus Status { get; private set; } = RunnerSessionStatus.New;
@@ -117,6 +112,8 @@ public sealed partial class RunnerSession
     public long NextEventSequence => _nextEventSequence;
 
     public Sha256Hex PreviousDecisionHash => _previousDecisionHash;
+
+    public OnlineState? CommittedOnlineState => _onlineCoordinator?.CommittedState;
 
     public RunnerSessionResult Process(ReadOnlySpan<byte> utf8Json)
     {
@@ -260,23 +257,4 @@ public sealed partial class RunnerSession
                 "UNSUPPORTED_SCHEMA_MINOR",
             _ => "SCHEMA_VALIDATION_FAILED",
         };
-
-    private sealed record BatchKey(
-        RunId RunId,
-        ScenarioId ScenarioId,
-        long Epoch,
-        long FirstEventSequence,
-        long LastEventSequence);
-
-    private sealed record CachedBatch(
-        BatchKey Key,
-        string CanonicalBatchHash,
-        ProtocolEnvelope Response);
-
-    private sealed record PendingDecision(
-        long Epoch,
-        long NextEventSequence,
-        long SimulationTimeMilliseconds,
-        Sha256Hex StateHash,
-        Sha256Hex DecisionHash);
 }
